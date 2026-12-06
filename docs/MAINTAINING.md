@@ -72,6 +72,8 @@ Keep these ordering constraints visible when editing the action:
 - A stale bundled alias is withheld with a warning. Affected unresolved channels
   are preserved from quarantine, recovery and provider-group cleanup. Existing
   custom or provider IDs enter native mapping independently of alias sets.
+  A bundled alias name belonging to another current source/guide channel is
+  withheld individually; other valid names in that bundle entry remain usable.
   Custom alias conflicts and
   ambiguous guide IDs remain fatal validation errors.
 

@@ -172,6 +172,12 @@ final class ProfileAliasResolver
             $names[$id] = $guides->targetNames($id, array_keys($targets), $context);
         }
         $rules = $this->countryRules->resolve($payload, []);
+        $owners = [];
+        foreach ($entries as $entry) {
+            foreach ([$entry['name'], ...$entry['aliases']] as $name) {
+                $owners[$this->countryRules->lookupKey($name, $rules)][$entry['stream_id']] = true;
+            }
+        }
         $identities = [];
         foreach ($sets as &$set) {
             if ($set['bundle_id']) {
@@ -181,21 +187,40 @@ final class ProfileAliasResolver
                     if (! array_key_exists($row['target_stream_id'], $names[$guideId])) {
                         continue;
                     }
+                    $withheld = [];
+                    $message = 'Bundled aliases conflict with the current lineup; these aliases were withheld. Current source matching and native EPG mapping remain available.';
+                    $reason = 'An alias name identifies another channel in the current source or guide.';
                     try {
                         $bundles->validateTargets([$row], $names[$guideId], $payload);
-                    } catch (\RuntimeException $exception) {
-                        unset($set['aliases'][$index]);
-                        foreach ($entries as &$entry) {
-                            if (($entry['stream_id'] ?? '') === $row['target_stream_id']) {
-                                $entry['withheld_aliases'] = [...($entry['withheld_aliases'] ?? []), ...$row['aliases']];
+                        foreach ($row['aliases'] as $alias) {
+                            $key = $this->countryRules->lookupKey($alias, $rules);
+                            if (array_diff(array_keys($owners[$key] ?? []), [$row['target_stream_id']]) !== []) {
+                                $withheld[] = $alias;
                             }
                         }
-                        unset($entry);
-                        $context->warning('Bundled alias identity changed; these aliases were withheld. Current source matching and native EPG mapping remain available.', [
-                            'set_id' => $set['id'], 'target_stream_id' => $row['target_stream_id'],
-                            'aliases' => $row['aliases'], 'reason' => $exception->getMessage(),
-                        ]);
+                    } catch (\RuntimeException $exception) {
+                        $withheld = $row['aliases'];
+                        $message = 'Bundled alias identity changed; these aliases were withheld. Current source matching and native EPG mapping remain available.';
+                        $reason = $exception->getMessage();
                     }
+                    if ($withheld === []) {
+                        continue;
+                    }
+
+                    $set['aliases'][$index]['aliases'] = array_values(array_diff($row['aliases'], $withheld));
+                    if ($set['aliases'][$index]['aliases'] === []) {
+                        unset($set['aliases'][$index]);
+                    }
+                    foreach ($entries as &$entry) {
+                        if (($entry['stream_id'] ?? '') === $row['target_stream_id']) {
+                            $entry['withheld_aliases'] = [...($entry['withheld_aliases'] ?? []), ...$withheld];
+                        }
+                    }
+                    unset($entry);
+                    $context->warning($message, [
+                        'set_id' => $set['id'], 'target_stream_id' => $row['target_stream_id'],
+                        'aliases' => $withheld, 'reason' => $reason,
+                    ]);
                 }
                 $set['aliases'] = array_values($set['aliases']);
 

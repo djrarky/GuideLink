@@ -1,7 +1,7 @@
 {
     "id": "sky-uk",
     "name": "Sky UK channel aliases",
-    "revision": 4,
+    "revision": 5,
     "country": "uk",
     "entries": [
         {
@@ -125,20 +125,18 @@
         },
         {
             "target_stream_id": "302.uk",
-            "target_name": "Sky Cinema Animation",
+            "target_name": "Sky Cinema Christmas",
             "aliases": [
                 "Sky Cinema Select",
-                "Sky Cinema Animation",
                 "Sky Cinema Christmas"
             ],
             "guide_names": [
-                "SkyAnimationHD",
                 "Sky Christmas HD"
             ]
         },
         {
             "target_stream_id": "303.uk",
-            "target_name": "Sky Cinema Spider-Man",
+            "target_name": "Sky Cinema Animation",
             "aliases": [
                 "Sky Cinema Hits",
                 "Sky Cinema Halloween",
@@ -157,7 +155,8 @@
                 "Sky Mad Max HD",
                 "TheMummyHD",
                 "Sky M:I HD",
-                "Spider-Man HD"
+                "Spider-Man HD",
+                "SkyAnimationHD"
             ]
         },
         {

@@ -42,7 +42,7 @@ class BundledAliasesTest extends PluginFeatureTestCase
         $sets = DB::table(ProfileAliasResolver::SETS)->get()->toArray();
         $result = $this->runGuideLinkAction('preview_alias_set', ['alias_set_id' => $set], $context);
         $this->assertTrue($result->success, $result->summary);
-        $this->assertSame(['guide_entries' => 33, 'alternative_names' => 58], $result->data['totals']);
+        $this->assertSame(['guide_entries' => 33, 'alternative_names' => 57], $result->data['totals']);
         $this->assertSame('Read-only bundled defaults', $result->data['source']);
         $this->assertSame('sky-uk', $result->data['bundle_id']);
         $this->assertSame(['Utsav Plus'], array_column($result->data['entries'], 'alternative_names', 'guide_id')['705.uk']);
@@ -141,7 +141,7 @@ class BundledAliasesTest extends PluginFeatureTestCase
         $settings = json_decode(DB::table(ProfileRepository::PROFILES_TABLE)->first()->settings, true);
         $channels = [];
         foreach ([
-            [302, 'Sky Cinema Animation', 'Sky Cinema Christmas', 'Sky Christmas HD'],
+            [302, 'Sky Cinema Select', 'Sky Cinema Christmas', 'Sky Christmas HD'],
             [303, 'Sky Cinema Bourne', 'Sky Cinema The Mummy', 'Sky M:I HD'],
             [605, 'Nick Alvinnn!!!', 'Nick SpongeBob', 'Nick SpongeBob'],
             [735, 'New Vision TV', 'ARY World', 'ARY World'],
@@ -202,10 +202,108 @@ class BundledAliasesTest extends PluginFeatureTestCase
         $this->assertDatabaseCount(ProfileAliasResolver::ALIASES, 0);
     }
 
-    public function test_spider_man_alias_updates_old_names_and_hands_channel_303_to_native_mapping(): void
+    public function test_animation_brand_reuse_keeps_christmas_and_animation_on_separate_channels(): void
     {
         [$context, $playlist] = $this->prepare(false);
-        EpgChannel::where('channel_id', '303.uk')->update(['name' => 'Spider-Man HD']);
+        EpgChannel::where('channel_id', '302.uk')->update(['name' => 'Sky Christmas HD']);
+        EpgChannel::where('channel_id', '303.uk')->update(['name' => 'SkyAnimationHD']);
+        $channels = [];
+        foreach ([
+            ['Sky Cinema Select', 'Sky Cinema Christmas', 302, 'Sky Cinema Christmas'],
+            ['Sky Cinema Hits', 'Sky Cinema Spider-Man', 303, 'Sky Cinema Animation'],
+            ['Sky Cinema Animation', null, null, 'Sky Cinema Animation'],
+        ] as [$providerName, $savedName, $number, $expectedName]) {
+            $channel = Channel::factory()->createQuietly([
+                'playlist_id' => $playlist->id, 'user_id' => $playlist->user_id, 'group_id' => null,
+                'title' => $providerName, 'name' => $providerName,
+                'title_custom' => $savedName, 'name_custom' => $savedName,
+                'channel' => $number, 'stream_id' => '',
+                'stream_id_custom' => $number === null ? null : $number.'.uk',
+                'enabled' => true, 'is_vod' => false,
+            ]);
+            $channels[] = [$channel, $expectedName, $number === 302 ? '302.uk' : '303.uk'];
+        }
+        $before = Channel::orderBy('id')->get()->toArray();
+        $preview = new PluginExecutionContext($context->plugin, $context->run, 'test', true, null, $context->user, []);
+        $payload = ['playlist_id' => $playlist->id];
+        $result = $this->runGuideLinkAction('sync_playlist', $payload, $preview);
+        $this->assertTrue($result->success, $result->summary);
+        $this->assertSame($before, Channel::orderBy('id')->get()->toArray());
+
+        $result = $this->runGuideLinkAction('apply_sync_playlist', $payload, $context);
+        $this->assertTrue($result->success, $result->summary);
+        foreach ($channels as [$channel, $expectedName, $expectedId]) {
+            $channel->refresh();
+            $this->assertSame($expectedName, $channel->title_custom ?? $channel->title);
+            $this->assertSame($expectedId, $channel->stream_id_custom);
+        }
+        $again = $this->runGuideLinkAction('apply_sync_playlist', $payload, $context);
+        $this->assertTrue($again->success, $again->summary);
+        $this->assertSame(0, $again->data['writes']['channels_written']);
+    }
+
+    public function test_current_lineup_collision_withholds_only_the_conflicting_bundled_name(): void
+    {
+        [$context, , $set] = $this->prepare(true);
+        $guide = (int) DB::table(ProfileAliasResolver::SETS)->where('id', $set)->value('guide_epg_id');
+        $entries = [
+            ['number' => 302, 'name' => 'Sky Cinema Christmas', 'aliases' => [], 'stream_id' => '302.uk', 'guide_valid' => true],
+            ['number' => 303, 'name' => 'Sky Cinema Animation', 'aliases' => ['Sky Cinema Select'], 'stream_id' => '303.uk', 'guide_valid' => true],
+        ];
+        $resolver = new ProfileAliasResolver;
+        $payload = ['guide_epg_id' => $guide, 'alias_set_ids' => [$set]];
+        $resolved = $resolver->apply($entries, $payload, $context);
+        $this->assertArrayNotHasKey('SKY CINEMA SELECT', $resolved[0]['profile_aliases']);
+        $this->assertArrayHasKey('SKY CINEMA CHRISTMAS', $resolved[0]['profile_aliases']);
+        $this->assertSame(['Sky Cinema Select'], $resolved[0]['withheld_aliases']);
+        $this->assertArrayHasKey('SKY CINEMA HITS', $resolved[1]['profile_aliases']);
+        $warning = $context->run->logs()->where('message', 'like', 'Bundled aliases conflict%')->firstOrFail();
+        $this->assertSame(['Sky Cinema Select'], $warning->context['aliases']);
+
+        $this->assertSame($resolved, $resolver->apply($entries, $payload, $context));
+        $entries[1]['aliases'] = [];
+        $recovered = $resolver->apply($entries, $payload, $context);
+        $this->assertArrayHasKey('SKY CINEMA SELECT', $recovered[0]['profile_aliases']);
+        $this->assertArrayNotHasKey('withheld_aliases', $recovered[0]);
+    }
+
+    public function test_bundled_collision_preserves_uncertain_channels_while_other_channels_sync(): void
+    {
+        [$context, $playlist] = $this->prepare(false);
+        $settings = json_decode(DB::table(ProfileRepository::PROFILES_TABLE)->first()->settings, true);
+        EpgChannel::factory()->createQuietly([
+            'epg_id' => $settings['guide_epg_id'], 'user_id' => $context->user->id,
+            'channel_id' => '700.uk', 'display_name' => '700', 'name' => 'Utsav Plus',
+        ]);
+        Channel::factory()->createQuietly([
+            'playlist_id' => $settings['source_playlist_id'], 'user_id' => $context->user->id,
+            'group_id' => null, 'channel' => 700, 'title' => 'Utsav Plus', 'name' => 'Utsav Plus',
+            'enabled' => true, 'is_vod' => false,
+        ]);
+        $uncertain = Channel::factory()->createQuietly([
+            'playlist_id' => $playlist->id, 'user_id' => $context->user->id, 'group_id' => null,
+            'title' => 'Unverified service', 'name' => 'Unverified service', 'title_custom' => null, 'name_custom' => null,
+            'stream_id' => '', 'stream_id_custom' => '705.uk', 'channel' => 705, 'enabled' => true, 'is_vod' => false,
+        ]);
+        $other = Channel::factory()->createQuietly([
+            'playlist_id' => $playlist->id, 'user_id' => $context->user->id, 'group_id' => null,
+            'title' => 'Utsav Gold', 'name' => 'Utsav Gold', 'title_custom' => null, 'name_custom' => null,
+            'stream_id' => '', 'stream_id_custom' => null, 'channel' => null, 'enabled' => true, 'is_vod' => false,
+        ]);
+        $before = $uncertain->refresh()->getAttributes();
+        $result = $this->runGuideLinkAction('apply_sync_playlist', ['playlist_id' => $playlist->id], $context);
+        $this->assertTrue($result->success, $result->summary);
+        $this->assertSame($before, $uncertain->refresh()->getAttributes());
+        $this->assertSame(1, $result->data['matching']['needs_review']);
+        $this->assertSame(0, $result->data['quarantine']['planned']);
+        $this->assertSame('715.uk', $other->refresh()->stream_id_custom);
+        $this->assertTrue($context->run->logs()->where('message', 'like', 'Bundled aliases conflict%')->exists());
+    }
+
+    public function test_seasonal_alias_updates_old_names_and_hands_channel_303_to_native_mapping(): void
+    {
+        [$context, $playlist] = $this->prepare(false);
+        EpgChannel::where('channel_id', '303.uk')->update(['name' => 'Sky Animation HD']);
         $channels = [];
         foreach ([true, false] as $previouslyMatched) {
             $channels[] = Channel::factory()->createQuietly([
@@ -222,7 +320,7 @@ class BundledAliasesTest extends PluginFeatureTestCase
         $this->assertTrue($result->success, $result->summary);
         $this->assertSame(0, $result->data['matching']['needs_review']);
         foreach ($channels as $channel) {
-            $this->assertSame('Sky Cinema Spider-Man', $channel->refresh()->title_custom);
+            $this->assertSame('Sky Cinema Animation', $channel->refresh()->title_custom);
             $this->assertEquals(303, $channel->channel);
             $this->assertSame('303.uk', $channel->stream_id_custom);
             $this->assertNull($channel->epg_channel_id);

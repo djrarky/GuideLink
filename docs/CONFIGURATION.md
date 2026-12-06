@@ -639,6 +639,10 @@ current groups.
 Channel-specific aliases belong to selected sets and target guide IDs. Bundled
 entries live in the installed JSON; custom entries live in the database.
 The bundled Sky UK dataset includes established old names as alternative names.
+Bundled names that now identify another channel in the current source or guide
+are withheld with a warning. Other valid aliases continue to apply, and unresolved
+channels affected by a withheld alias retain their metadata and enabled state.
+Conflicting custom aliases still fail validation.
 General formatting and regional rules remain in the country JSON files.
 Decorative playlist headings such as `#### SPORTS ####` are excluded generically.
 Fuzzy matching preserves distinguishing numbers and plus
@@ -693,7 +697,11 @@ and the documented [GREAT! rebrands](https://www.avforums.com/news/great-launche
 and [True Movies / Romance history](https://en.wikipedia.org/wiki/Great%21_Romance).
 Cinema Select/Hits use the stable Pop-Up aliases in the current catalogue,
 corroborated by the [Sky guide-change discussion](https://helpforum.sky.com/t5/What-s-On/Changes-to-the-TV-Guide-May-2026/m-p/5262524).
-The November dataset also recognises the verified Animation/Christmas and
+The dataset recognises Christmas at 302 and Animation at 303, following Sky's
+30 November change. Animation is no longer a permanent alias for 302: the same
+seasonal name has been reused on a different service. Historical Select names
+remain associated with 302 and Hits/Spider-Man names with 303 when the guide
+validates those targets. It also recognises the verified
 Halloween/Bourne/Batman/Mad Max/The Mummy/Mission Impossible cinema names,
 Nick Alvinnn!!!/Nick SpongeBob, and New Vision TV/ARY World, based on Sky's
 [October](https://helpforum.sky.com/t5/What-s-On/Changes-to-the-TV-Guide-October-2026/td-p/5379297)
