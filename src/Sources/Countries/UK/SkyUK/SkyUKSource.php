@@ -30,7 +30,18 @@ class SkyUKSource implements ProviderSource
      */
     public function resolveRegion(string $sourceName, string $content, int|string|null $regionValue, ?callable $fetch = null): array
     {
-        return (new RegionParser($sourceName))->resolve($content, $regionValue, $fetch);
+        $parser = new RegionParser($sourceName);
+        if ($sourceName === 'viewersvault' && $fetch !== null
+            && $parser->parse($content) === [] && $parser->hasNamedRegionMatrix($content)) {
+            // ViewersVault's named matrix omits the number-to-region key. Resolve
+            // the selection with the supported Sky reference, without guessing a
+            // region or changing the source used for the channel lineup.
+            $reference = $this->source('tvchannellists')->definition();
+
+            return (new RegionParser('tvchannellists'))->resolve($fetch($reference['region_url']), $regionValue);
+        }
+
+        return $parser->resolve($content, $regionValue, $fetch);
     }
 
     /**

@@ -285,6 +285,15 @@ label, such as `UK / Ireland` or `United States`. The country folder name
 Set scraper API keys through **Data → Profiles → Scraper API Key**. GuideLink uses
 the saved profile key and does not read keys from container environment variables.
 
+ViewersVault's named country matrix no longer includes numbered Sky region
+definitions. When that layout is detected, GuideLink resolves the selected
+region using TVChannelLists' numbered Sky region reference, through the same
+configured scraper. Channel listings still come from ViewersVault. The extra
+reference request appears in the run log and uses the usual retry policy. If
+the reference is unavailable or does not contain the selected region, the
+refresh fails and retains the last-good lineup. Existing numbered ViewersVault
+layouts remain supported; no profile setting needs to change.
+
 ## Source Cache Behavior
 
 Parsed source caches are keyed by country, provider, source, and region:

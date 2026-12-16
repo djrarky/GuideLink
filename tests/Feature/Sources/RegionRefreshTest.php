@@ -7,6 +7,7 @@ require_once dirname(__DIR__).'/PluginFeatureTestCase.php';
 use AppLocalPlugins\GuideLink\Services\SourceCacheService;
 use AppLocalPlugins\GuideLink\Services\SourceRefreshService;
 use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\RegionParser;
+use AppLocalPlugins\GuideLink\Sources\SourceRegistry;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -107,6 +108,99 @@ class RegionRefreshTest extends PluginFeatureTestCase
         $this->assertFalse($result['summary']['source']['from_cache']);
         $this->assertSame(2, $result['summary']['source']['channel_count']);
         Http::assertSentCount(2);
+    }
+
+    public function test_named_matrix_resolves_numbers_and_names_with_the_numbered_sky_reference(): void
+    {
+        $provider = (new SourceRegistry(new CountryRulesRepository))->provider('sky');
+        $calls = [];
+        $fetch = function (string $url) use (&$calls): string {
+            $calls[] = $url;
+
+            return $this->fixture('sky-numbered-reference');
+        };
+        foreach ([7, 'Granada', 'North West'] as $selection) {
+            $region = $provider->resolveRegion('viewersvault', $this->fixture('viewersvault-named-matrix'), $selection, $fetch);
+            $this->assertSame(7, $region['num']);
+            $this->assertSame('Granada', $region['name']);
+            $this->assertSame('England', $region['country']);
+            $this->assertSame('North West', $region['bbc_one']);
+            $this->assertSame('Granada', $region['itv']);
+        }
+        $region = $provider->resolveRegion('viewersvault', $this->fixture('viewersvault-named-matrix'), 35, $fetch);
+        $this->assertSame('Scotland', $region['country']);
+        $this->assertSame('STV', $region['itv']);
+        $this->assertSame(array_fill(0, 4, $provider->definition('tvchannellists')['region_url']), $calls);
+    }
+
+    public function test_named_matrix_refresh_uses_configured_scraper_and_keeps_viewersvault_channels(): void
+    {
+        Storage::fake('local');
+        Http::preventStrayRequests();
+        [$context] = $this->context();
+        $provider = (new SourceRegistry(new CountryRulesRepository))->provider('sky');
+        $pages = [
+            $provider->definition('viewersvault')['region_url'] => $this->fixture('viewersvault-named-matrix'),
+            $provider->definition('tvchannellists')['region_url'] => $this->fixture('sky-numbered-reference'),
+            $provider->definition('viewersvault')['url'] => file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/ViewersVault/basic.html'),
+        ];
+        $fetched = [];
+        $referenceAvailable = true;
+        Http::fake(['api.scrape.do/*' => function ($request) use ($pages, &$fetched, &$referenceAvailable, $provider) {
+            parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
+            $this->assertSame('fixture-key', $query['token']);
+            $this->assertArrayHasKey($query['url'], $pages);
+            $fetched[] = $query['url'];
+
+            if (! $referenceAvailable && $query['url'] === $provider->definition('tvchannellists')['region_url']) {
+                return Http::response('Reference unavailable', 404);
+            }
+
+            return Http::response($pages[$query['url']]);
+        }]);
+        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'region' => '7', 'scraping_api' => 'scrapedo', 'scraping_api_key' => 'fixture-key']);
+        $cache = new SourceCacheService;
+        $refresh = new SourceRefreshService(new CountryRulesRepository, $cache);
+        $result = $refresh->refresh($config, $context);
+        $this->assertSame(array_keys($pages), $fetched);
+        $this->assertSame('Granada', $result['summary']['source']['region_name']);
+        $this->assertSame('viewersvault', $result['summary']['source']['provider_source']);
+        $this->assertFalse($result['summary']['source']['from_cache']);
+        $this->assertFalse($result['summary']['source']['stale_fallback']);
+        $this->assertSame(2, $result['summary']['source']['channel_count']);
+        $saved = Storage::disk('local')->get($cache->parsedPath($config));
+
+        // A later missing reference must retain the complete last-good snapshot.
+        $referenceAvailable = false;
+        $failed = $refresh->refresh([...$config, 'force_refresh' => true], $context);
+        $this->assertTrue($failed['summary']['source']['stale_fallback']);
+        $this->assertSame($result['entries'], $failed['entries']);
+        $this->assertSame($saved, Storage::disk('local')->get($cache->parsedPath($config)));
+        $this->assertSame([$cache->parsedPath($config)], Storage::disk('local')->allFiles());
+    }
+
+    public function test_named_matrix_reference_must_contain_the_requested_region(): void
+    {
+        $provider = (new SourceRegistry(new CountryRulesRepository))->provider('sky');
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Sky region [70] was not found');
+        $provider->resolveRegion('viewersvault', $this->fixture('viewersvault-named-matrix'), 70,
+            fn (): string => $this->fixture('sky-numbered-reference'));
+    }
+
+    public function test_error_pages_and_incomplete_numbered_matrices_do_not_trigger_a_reference_fetch(): void
+    {
+        $provider = (new SourceRegistry(new CountryRulesRepository))->provider('sky');
+        foreach (['<html>Just a moment...</html>', '<table class="wikitable"><tr><th>Region number</th><th>Region name</th></tr><tr><td>7</td><td>Granada</td></tr></table>'] as $content) {
+            try {
+                $provider->resolveRegion('viewersvault', $content, 7, function (): never {
+                    $this->fail('Unrecognized content must not trigger a reference fetch.');
+                });
+                $this->fail('Invalid region content must be rejected.');
+            } catch (RuntimeException $exception) {
+                $this->assertStringContainsString('No Sky regions were parsed', $exception->getMessage());
+            }
+        }
     }
 
     public function test_region_links_cannot_redirect_the_scraper_to_an_arbitrary_host(): void

@@ -140,6 +140,32 @@ class RegionParser
         return $regions;
     }
 
+    /** Recognize the named country matrix that no longer defines Sky region numbers. */
+    public function hasNamedRegionMatrix(string $content): bool
+    {
+        $headersRequired = ['channel name', 'england', 'wales', 'scotland', 'northern ireland', 'ireland'];
+        foreach ($this->html->document($content)->getElementsByTagName('table') as $table) {
+            if (! $this->html->hasClass($table, 'wikitable')) {
+                continue;
+            }
+            $grid = $this->html->grid($table);
+            $headers = array_map('strtolower', $grid[0] ?? []);
+            if (array_diff($headersRequired, $headers) !== []) {
+                continue;
+            }
+            foreach (array_slice($grid, 1) as $row) {
+                foreach (array_slice($headersRequired, 1) as $country) {
+                    $value = $row[array_search($country, $headers, true)] ?? '';
+                    if (preg_match('/^[1-9][0-9]{2}\s*\((?:only|except)\s+[^)]+\)$/i', $value) === 1) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
     /** Read the region key and country/channel matrix used by current ViewersVault pages. */
     private function matrixRegions(\DOMDocument $document): array
     {

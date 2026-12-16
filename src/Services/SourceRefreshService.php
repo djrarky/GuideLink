@@ -123,6 +123,7 @@ class SourceRefreshService
         );
         $region = $source->resolveRegion($request->source, $regionRaw, $request->region,
             function (string $url) use ($scraper, $context, $config, &$regionRaw): string {
+                $context->info('Fetching supplementary region reference.', ['url' => $url]);
                 $content = $this->cache->fetchFresh($scraper, $context, $config, $url, 'html');
                 $regionRaw .= "\0".$content;
 

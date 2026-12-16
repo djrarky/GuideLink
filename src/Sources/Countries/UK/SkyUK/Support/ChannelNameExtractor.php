@@ -116,6 +116,14 @@ class ChannelNameExtractor
             }
 
             if ($child->tagName === 'span') {
+                // MediaWiki now wraps some channel names in template spans;
+                // these contain the name, unlike the quality/package badges.
+                if (trim($child->getAttribute('style')) === ''
+                    && in_array('mw:Transclusion', preg_split('/\s+/', $child->getAttribute('typeof')) ?: [], true)) {
+                    $parts[] = $this->visibleChannelName($child);
+
+                    continue;
+                }
                 $badge = $this->html->text($child);
                 if (str_contains(strtolower($child->getAttribute('style')), 'red') && $badge === '+1') {
                     $parts[] = '+1';
