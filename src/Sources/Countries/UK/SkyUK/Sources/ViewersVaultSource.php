@@ -72,7 +72,32 @@ class ViewersVaultSource implements ChannelSource
             $parsed[] = $entry;
         }
 
-        return (new ChannelPostProcessor(new HtmlTable, $this->countries))->finish($parsed);
+        return (new ChannelPostProcessor(new HtmlTable, $this->countries))->finish($this->unambiguousAliases($parsed));
+    }
+
+    /** Short broadcast labels must not borrow another service's current identity. */
+    private function unambiguousAliases(array $entries): array
+    {
+        $rules = $this->countries->resolve(['country' => 'uk'], []);
+        $names = [];
+        $owners = [];
+        foreach ($entries as $entry) {
+            $key = $this->countries->lookupKey($entry['name'], $rules);
+            $names[$key] = true;
+            foreach ($entry['aliases'] as $alias) {
+                $owners[$this->countries->lookupKey($alias, $rules)][$key] = true;
+            }
+        }
+        foreach ($entries as &$entry) {
+            $key = $this->countries->lookupKey($entry['name'], $rules);
+            $entry['aliases'] = array_values(array_filter($entry['aliases'], function (string $alias) use ($rules, $names, $owners, $key): bool {
+                $aliasKey = $this->countries->lookupKey($alias, $rules);
+
+                return $aliasKey !== $key && ! isset($names[$aliasKey]) && count($owners[$aliasKey]) === 1;
+            }));
+        }
+
+        return $entries;
     }
 
     /** Only correct a verified obsolete pair; later upstream changes take precedence. */
@@ -194,6 +219,10 @@ class ViewersVaultSource implements ChannelSource
         $aliases = isset($channel['retroName']) && is_string($channel['retroName']) && $number < 800
             && ! preg_match('/^(BBC One|BBC Two|ITV1|STV|UTV)\b/', $name)
             ? [trim(preg_replace('/(?:UHD|HD|SD|4K)$/', '', $channel['retroName']))] : [];
+        // ViewersVault's wiki and JSON use these two names for the same SID.
+        if ($channel['sid'] === 4461 && $name === 'iON TV') {
+            $aliases[] = 'iON Television';
+        }
 
         return ['number' => $number, 'name' => $name, 'category' => $category,
             'aliases' => array_values(array_filter($aliases, fn (string $alias): bool => $alias !== '' && $alias !== $name)), 'stream_id' => '', 'guide_valid' => true];

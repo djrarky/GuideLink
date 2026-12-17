@@ -4,6 +4,8 @@ namespace AppLocalPlugins\GuideLink\Tests\Feature\Sources;
 
 require_once dirname(__DIR__).'/PluginFeatureTestCase.php';
 
+use App\Models\Channel;
+use AppLocalPlugins\GuideLink\Services\ChannelMatcher;
 use AppLocalPlugins\GuideLink\Services\SourceCacheService;
 use AppLocalPlugins\GuideLink\Services\SourceRefreshService;
 use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Sources\ViewersVaultSource;
@@ -18,6 +20,34 @@ use Illuminate\Support\Facades\Storage;
 class ViewersVaultJsonTest extends PluginFeatureTestCase
 {
     use RefreshDatabase;
+
+    public function test_json_short_labels_cannot_conflict_with_current_services_or_shared_aliases(): void
+    {
+        $countries = new CountryRulesRepository;
+        $source = new ViewersVaultSource($countries);
+        $base = json_decode($this->fixture(), true);
+        $extra = [
+            ['sid' => 1143, 'number' => 113, 'name' => 'Sky Comedy HD', 'retroName' => 'Sky Comedy HD'],
+            ['sid' => 4019, 'number' => 308, 'name' => 'Sky Cinema Comedy HD', 'retroName' => 'Sky Comedy HD'],
+            ['sid' => 4461, 'number' => 782, 'name' => 'iON TV', 'retroName' => 'iON TV'],
+            ['sid' => 9001, 'number' => 150, 'name' => 'Synthetic First', 'retroName' => 'Shared Label'],
+            ['sid' => 9002, 'number' => 151, 'name' => 'Synthetic Second', 'retroName' => 'Shared Label'],
+            ['sid' => 9003, 'number' => 152, 'name' => 'Synthetic Third', 'retroName' => 'Unique Label'],
+        ];
+        $entries = $source->parseChannels(json_encode([...$base, ...$extra]), (new RegionCatalogue)->resolve(7), []);
+        $rows = array_column($entries, null, 'number');
+        $this->assertSame([], $rows[308]['aliases']);
+        $this->assertSame([], $rows[150]['aliases']);
+        $this->assertSame([], $rows[151]['aliases']);
+        $this->assertSame(['Unique Label'], $rows[152]['aliases']);
+        $matcher = new ChannelMatcher($countries);
+        foreach ([113 => 'Sky Comedy', 308 => 'Sky Cinema Comedy', 782 => 'iON Television'] as $number => $title) {
+            $channel = (new Channel)->forceFill(['title' => $title, 'name' => $title, 'channel' => $number]);
+            $match = $matcher->match($channel, $matcher->sourceIndex($entries, $countries->resolve([], [])), $matcher->thresholds([], []));
+            $this->assertSame('auto_apply', $match['decision'], $title);
+            $this->assertSame($number, $match['source']['number']);
+        }
+    }
 
     public function test_bundled_regions_resolve_without_fetching_any_reference(): void
     {
