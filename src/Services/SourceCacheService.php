@@ -3,6 +3,7 @@
 namespace AppLocalPlugins\GuideLink\Services;
 
 use App\Plugins\Support\PluginExecutionContext;
+use AppLocalPlugins\GuideLink\Scrapers\Contracts\MeteredScraper;
 use AppLocalPlugins\GuideLink\Scrapers\Contracts\ScraperClient;
 use AppLocalPlugins\GuideLink\Support\RunCancelled;
 use AppLocalPlugins\GuideLink\Support\RunProgress;
@@ -49,9 +50,11 @@ class SourceCacheService
         $lastError = '';
         $attempts = 0;
         for ($attempt = 1; $attempt <= (int) $config['max_retries']; $attempt++) {
+            $requested = false;
             try {
                 RunProgress::checkCancellation($context);
                 $attempts = $attempt;
+                $requested = true;
                 $content = $scraper->fetch(
                     $url,
                     $format,
@@ -89,6 +92,15 @@ class SourceCacheService
                     if ($status >= 400 && $status < 500 && ! in_array($status, [408, 425], true)) {
                         break;
                     }
+                }
+            } finally {
+                if ($requested && $scraper instanceof MeteredScraper && $scraper->requestMetrics() !== []) {
+                    $context->info('Source scraper request completed.', [
+                        'scraper' => $config['scraping_api'],
+                        'attempt' => $attempt,
+                        'url' => $url,
+                        ...$scraper->requestMetrics(),
+                    ]);
                 }
             }
         }

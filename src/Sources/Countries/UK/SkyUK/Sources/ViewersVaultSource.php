@@ -2,233 +2,200 @@
 
 namespace AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Sources;
 
-use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\AbstractChannelSource;
+use AppLocalPlugins\GuideLink\Sources\Contracts\ChannelSource;
+use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\ChannelPostProcessor;
+use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\HtmlTable;
+use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\RegionCatalogue;
+use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
+use AppLocalPlugins\GuideLink\Support\JsonFile;
 
-/**
- * ViewersVault Sky UK source, kept close to sources/sky/viewersvault.py so the
- * source URL, section maps, and row rules are easy to edit by hand.
- */
-class ViewersVaultSource extends AbstractChannelSource
+/** ViewersVault's own Sky Q lists, with primary regional feeds selected by SID. */
+class ViewersVaultSource implements ChannelSource
 {
-    protected const CHANNEL_URL = 'https://viewersvault.com/List_of_channels_on_Sky_(United_Kingdom_and_Ireland)';
+    public const UK_URL = 'https://tvguide.viewersvault.com/json/channels-skyq-uk.json';
 
-    protected const REGION_URL = 'https://viewersvault.com/Region_mapping_on_Sky_(United_Kingdom_and_Ireland)';
+    public const IRELAND_URL = 'https://tvguide.viewersvault.com/json/channels-skyq-ireland.json';
 
-    private const SECTION_CATEGORIES = [
-        'entertainment & documentaries' => 'Entertainment',
-        'entertainment & documentaries +1' => 'Entertainment',
-        'entertainment & documentaries (regional & interactive)' => 'Regional',
-        'regional & interactive' => 'Regional',
-        'movies' => 'Movies',
-        'music' => 'Music',
-        'sports' => 'Sports',
-        'news' => 'News',
-        'religion' => 'Religion',
-        'kids' => 'Children',
-        'shopping' => 'Shopping',
-        'international' => 'International',
-        'secondary & information' => 'Entertainment',
-        'adult' => 'Adult',
-    ];
+    public function __construct(private readonly CountryRulesRepository $countries) {}
+
+    public function definition(): array
+    {
+        return ['url' => self::UK_URL, 'format' => 'json'];
+    }
 
     public function parseChannels(string $content, array $region, array $rules): array
     {
-        $document = $this->html->document($content);
-        $tokens = $this->regions->tokens($region);
-        $regionValues = $this->regions->values($region, $tokens, $rules);
-        $countryTokens = $this->countryTokens($rules);
-        $regionalRenames = [];
-        $regionalAliases = [];
+        try {
+            $channels = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            throw new \RuntimeException('ViewersVault did not return valid channel JSON.');
+        }
+        if (! is_array($channels) || ! array_is_list($channels) || $channels === []) {
+            throw new \RuntimeException('ViewersVault channel JSON must be a non-empty list.');
+        }
+        $region = (new RegionCatalogue)->resolve($region['num'] ?? null);
+        $services = $region['services'];
+        if ($region['country'] !== 'Ireland') {
+            $channels = $this->correctKnownPositions($channels);
+        }
+        $bySid = [];
         $parsed = [];
-
-        foreach ($this->sectionTables($document, ['h2', 'h3'], self::SECTION_CATEGORIES) as $section) {
-            $table = $section['table'];
-            $category = $section['category'];
-            [$numberColumn, $nameColumn] = $this->columns($table);
-
-            if ($category === 'Regional') {
-                // Regional rows can either rename the main feed for this region or emit other-region channels.
-                [$rows, $renames, $aliases] = $this->regionalRows($table, $numberColumn, $nameColumn, $tokens, $regionValues, $countryTokens, $rules);
-                $parsed = [...$parsed, ...$rows];
-                $regionalRenames = [...$regionalRenames, ...$renames];
-                $this->mergeRegionalAliases($regionalAliases, $aliases);
-
+        foreach ($channels as $channel) {
+            if (! is_array($channel) || ! is_int($channel['sid'] ?? null) || $channel['sid'] <= 0
+                || ! is_string($channel['name'] ?? null) || trim($channel['name']) === ''
+                || (! is_int($channel['number'] ?? null) && ! is_string($channel['number'] ?? null))) {
+                throw new \RuntimeException('ViewersVault channel JSON contains a malformed service.');
+            }
+            $bySid[$channel['sid']] ??= $channel;
+            if (in_array($channel['sid'], $services, true)) {
+                continue; // Promote this service to its regional slot, once, below.
+            }
+            $number = $this->number($channel['number'], $region);
+            if ($number === null || isset($services[$number])) {
                 continue;
             }
-
-            $parsed = [...$parsed, ...$this->standardRows($table, $numberColumn, $nameColumn, $tokens, $category)];
+            $category = $this->category($number);
+            if ($category !== null) {
+                $parsed[] = $this->entry($number, $channel, $category);
+            }
+        }
+        foreach ($services as $number => $sid) {
+            if (! isset($bySid[$sid])) {
+                throw new \RuntimeException("ViewersVault is missing required regional service [{$sid}] for region [{$region['num']}] channel [{$number}].");
+            }
+            $entry = $this->entry((int) $number, $bySid[$sid], 'Entertainment');
+            // Keep the generic main-channel identity without assigning it to the
+            // alternative regional services elsewhere in the guide.
+            if ((int) $number < 300 && preg_match('/^(BBC One|BBC Two|ITV1|STV|UTV)\b/', $entry['name'], $match) === 1) {
+                $entry['aliases'][] = $match[1].((int) $number === 203 ? ' +1' : '');
+            }
+            $parsed[] = $entry;
         }
 
-        return $this->postProcessor->finish($parsed, $regionalRenames, $regionalAliases, $document);
+        return (new ChannelPostProcessor(new HtmlTable, $this->countries))->finish($parsed);
     }
 
-    /**
-     * @return array{0: int, 1: int}
-     */
-    private function columns(\DOMElement $table): array
+    /** Only correct a verified obsolete pair; later upstream changes take precedence. */
+    private function correctKnownPositions(array $channels): array
     {
-        $grid = $this->html->grid($table);
-        $nameColumn = -1;
-
-        foreach (array_slice($grid, 0, 5) as $row) {
-            $candidate = $this->html->findColumn($row, ['channel name']);
-            if ($candidate >= 0) {
-                $nameColumn = $candidate;
+        $corrections = JsonFile::read(dirname(__DIR__).'/viewersvault-corrections.json', 'ViewersVault corrections')['numbers'];
+        $indices = [];
+        foreach ($corrections as $correction) {
+            $matches = array_keys(array_filter($channels, fn (mixed $channel): bool => is_array($channel)
+                && ($channel['sid'] ?? null) === $correction['sid']
+                && ($channel['number'] ?? null) === $correction['from']
+                && ($channel['name'] ?? null) === $correction['name']));
+            if (count($matches) !== 1) {
+                return $channels;
             }
+            $indices[] = [$matches[0], $correction['to']];
+        }
+        foreach ($indices as [$index, $number]) {
+            $channels[$index]['number'] = $number;
         }
 
-        $numberColumn = -1;
-        foreach (array_slice($this->html->rows($table), 0, 5) as $row) {
-            $column = 0;
-            foreach ($this->html->cells($row, 'th', 'td') as $cell) {
-                if ($nameColumn > 0 && $column >= $nameColumn) {
-                    break;
-                }
-
-                if ($this->html->containsLink($cell, 'Sky_Q')) {
-                    $numberColumn = $column;
-                    break 2;
-                }
-
-                $column += max((int) ($cell->getAttribute('colspan') ?: 1), 1);
-            }
-        }
-
-        return [$numberColumn >= 0 ? $numberColumn : ($nameColumn > 2 ? 1 : 0), max($nameColumn, 1)];
+        return $channels;
     }
 
-    /**
-     * @param  array<int, string>  $tokens
-     * @return array<int, array<string, mixed>>
-     */
-    private function standardRows(\DOMElement $table, int $numberColumn, int $nameColumn, array $tokens, string $category): array
+    /** The feed's number field contains display HTML, sometimes several regional slots. */
+    private function number(int|string $value, array $region): ?int
     {
-        $rows = [];
-        $lastRowspanName = '';
-        $lastRowspanAlias = '';
-
-        foreach ($this->html->rows($table) as $row) {
-            // Rowspanned channel cells carry the name onto continuation rows with extra EPG numbers.
-            $cells = $this->html->cells($row, 'td');
-            if ($cells === []) {
-                continue;
+        if (is_int($value)) {
+            return $value;
+        }
+        $text = html_entity_decode(strip_tags(preg_replace('/<br\s*\/?\s*>/i', ' ', $value)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = preg_replace('~\(Closing\s+\d{1,2}/\d{1,2}/\d{2,4}\)~i', '', $text);
+        preg_match_all('/(?<!\d)([1-9]\d{2,3})(?!\d)/', $text, $matches, PREG_OFFSET_CAPTURE);
+        $numbers = [];
+        foreach ($matches[1] as $i => [$number, $offset]) {
+            $start = $offset + strlen($number);
+            $end = $matches[1][$i + 1][1] ?? strlen($text);
+            $label = trim(substr($text, $start, $end - $start), " \t\r\n()");
+            if ($label === '' || $this->applies($label, $region)) {
+                $numbers[] = (int) $number;
             }
-
-            $isContinuation = count($cells) <= $nameColumn;
-            $currentName = '';
-            $currentAlias = '';
-
-            if (! $isContinuation && isset($cells[$nameColumn])) {
-                [$currentName, $currentAlias] = $this->names->row($cells, $nameColumn);
-                if ($this->hasRowspan($cells[$nameColumn])) {
-                    $lastRowspanName = $currentName;
-                    $lastRowspanAlias = $currentAlias;
-                } else {
-                    $lastRowspanName = '';
-                    $lastRowspanAlias = '';
-                }
-            }
-
-            if ($isContinuation) {
-                if ($lastRowspanName === '') {
-                    continue;
-                }
-
-                $number = $this->continuationNumber($cells, $numberColumn, $tokens);
-                $name = $lastRowspanName;
-                $alias = $lastRowspanAlias;
-            } else {
-                $number = $this->rowNumber($cells, $numberColumn, $tokens);
-                $name = $currentName !== '' ? $currentName : $lastRowspanName;
-                $alias = $currentName !== '' ? $currentAlias : $lastRowspanAlias;
-            }
-
-            if ($number === null || $name === '' || strlen($name) > 60) {
-                continue;
-            }
-
-            $entry = $this->entry($number, $name, $category, $alias !== '' ? [$alias] : []);
-            // Full rows should beat inherited rowspan continuations for duplicate EPG numbers.
-            // ViewersVault can list a continuation number before the real full channel row.
-            $entry['_source_priority'] = $isContinuation ? 0 : 1;
-            $rows[] = $entry;
+        }
+        $numbers = array_values(array_unique($numbers));
+        if (count($numbers) > 1) {
+            throw new \RuntimeException('ViewersVault has ambiguous regional channel numbers.');
         }
 
-        return $rows;
+        return $numbers[0] ?? null;
     }
 
-    /**
-     * @param  array<int, string>  $tokens
-     * @param  array<int, string>  $regionValues
-     * @param  array<int, string>  $countryTokens
-     * @param  array<string, mixed>  $rules
-     * @return array{0: array<int, array<string, mixed>>, 1: array<string, string>, 2: array<string, array<int, string>>}
-     */
-    private function regionalRows(
-        \DOMElement $table,
-        int $numberColumn,
-        int $nameColumn,
-        array $tokens,
-        array $regionValues,
-        array $countryTokens,
-        array $rules,
-    ): array {
-        $rows = [];
-        $renames = [];
-        $aliases = [];
-        $tokenSet = array_values(array_map(fn (string $token): string => strtolower($token), $tokens));
-        $regionColumn = $this->html->findColumn($this->html->grid($table)[0] ?? [], ['region/notes']);
-
-        foreach ($this->html->rows($table) as $row) {
-            // ViewersVault regional rows use "excl." text to describe where a regional feed is not shown.
-            $cells = $this->html->cells($row, 'td');
-            if ($cells === []) {
-                continue;
+    private function applies(string $label, array $region): bool
+    {
+        $tokens = match ($region['country']) {
+            'England' => $region['num'] === 34 ? ['uk', 'eng', 'ci'] : ['uk', 'eng'],
+            'Wales' => ['uk', 'wales'],
+            'Northern Ireland' => ['uk', 'ni'],
+            'Scotland' => $region['num'] === 36 ? ['uk', 'scot', 'scotitvb'] : ['uk', 'scot', 'scotstv'],
+            'Ireland' => ['ireland'],
+        };
+        $label = strtolower($label);
+        $label = str_replace(['scot itv border', 'scot border', 'scot stv regions'], ['scotitvb', 'scotitvb', 'scotstv'], $label);
+        foreach (explode(',', $label) as $part) {
+            $part = trim($part, ' ()');
+            if ($part === 'london itv regions only') {
+                // The preceding Eng qualifier must not include all England.
+                return $region['itv'] === 'London';
             }
-
-            $exclusion = $this->regionalExclusion($cells, $nameColumn);
-            if ($exclusion === '') {
-                continue;
-            }
-
-            $nameCell = $cells[$nameColumn] ?? $cells[2] ?? $this->names->firstNameCell($cells);
-            if (! $nameCell) {
-                continue;
-            }
-
-            [$name, $cellSuffix] = $this->names->regional($nameCell);
-            if ($name === '' || strlen($name) > 60) {
-                continue;
-            }
-
-            $number = $this->rowNumber($cells, $numberColumn);
-            if ($cellSuffix === '' && $number !== null && $regionColumn >= 0) {
-                $regionCell = $this->html->logicalCell($cells, $regionColumn);
-                $cellSuffix = $regionCell ? $this->html->text($regionCell) : '';
-            }
-            $suffix = $cellSuffix !== '' ? $cellSuffix : $this->regionalSuffix($exclusion, $rules);
-            $parts = $this->regionalParts($exclusion);
-            $isOwnRegion = $this->isOwnRegion($exclusion, $parts, $regionValues, $rules);
-            $isOwnCountryCompound = count($parts) > 1 && count(array_diff($parts, $countryTokens)) === 0;
-            $isOtherCountryCompound = count($parts) > 1 && $tokenSet !== [] && count(array_diff($parts, $tokenSet)) === 0;
-
-            if ($isOwnRegion) {
-                if ($isOwnCountryCompound) {
-                    foreach ($parts as $part) {
-                        $aliases[strtolower($name)][] = $name.' '.ucwords($part);
-                    }
-                } elseif ($suffix !== '') {
-                    $renames[strtolower($name)] = $name.' '.$suffix;
+        }
+        foreach (explode(',', $label) as $part) {
+            $part = trim($part, ' ()');
+            if ($part === 'eng outside london itv regions') {
+                if (in_array('eng', $tokens, true) && $region['itv'] !== 'London') {
+                    return true;
                 }
-            } elseif ($number !== null) {
-                $rows[] = $this->entry(
-                    $number,
-                    $isOtherCountryCompound || $suffix === '' ? $name : $name.' '.$suffix,
-                    'Regional',
-                );
+
+                continue;
+            }
+            [$included, $excluded] = array_pad(preg_split('/\s*\(?\b(?:except|not)\s+/', $part, 2), 2, '');
+            $included = trim($included, ' ()');
+            $excluded = trim($excluded, ' ()');
+            if (! in_array($included, ['uk', 'eng', 'ci', 'wales', 'ni', 'scot', 'scotitvb', 'scotstv', 'ireland'], true)
+                || ($excluded !== '' && $excluded !== 'ci')) {
+                throw new \RuntimeException("Unrecognized ViewersVault region restriction [{$part}].");
+            }
+            if (in_array($included, $tokens, true) && ! in_array($excluded, $tokens, true)) {
+                return true;
             }
         }
 
-        return [$rows, $renames, $aliases];
+        return false;
+    }
+
+    private function category(int $number): ?string
+    {
+        return match (true) {
+            $number >= 101 && $number <= 299 => 'Entertainment',
+            $number >= 300 && $number <= 339 => 'Movies',
+            $number >= 340 && $number <= 349 => 'Entertainment',
+            $number >= 350 && $number <= 399 => 'Music',
+            $number >= 401 && $number <= 499 => 'Sports',
+            $number >= 501 && $number <= 579 => 'News',
+            $number >= 580 && $number <= 599 => 'Religion',
+            $number >= 601 && $number <= 639 => 'Children',
+            $number >= 640 && $number <= 659 => 'Entertainment',
+            $number >= 660 && $number <= 699 => 'Shopping',
+            $number >= 701 && $number <= 799 => 'International',
+            $number >= 801 && $number <= 899 => 'Entertainment',
+            $number >= 900 && $number <= 909 => 'Adult',
+            $number >= 951 && $number <= 979 => 'Regional',
+            default => null, // Radio, interactive/internal IDs and unnumbered services.
+        };
+    }
+
+    private function entry(int $number, array $channel, string $category): array
+    {
+        $name = preg_replace('/(?:\b(?:UHD|HD|SD|4K)\b|(?:UHD|HD|SD|4K)$)/', '', $channel['name']);
+        $name = trim(preg_replace('/\s+/u', ' ', $name));
+
+        $aliases = isset($channel['retroName']) && is_string($channel['retroName']) && $number < 800
+            && ! preg_match('/^(BBC One|BBC Two|ITV1|STV|UTV)\b/', $name)
+            ? [trim(preg_replace('/(?:UHD|HD|SD|4K)$/', '', $channel['retroName']))] : [];
+
+        return ['number' => $number, 'name' => $name, 'category' => $category,
+            'aliases' => array_values(array_filter($aliases, fn (string $alias): bool => $alias !== '' && $alias !== $name)), 'stream_id' => '', 'guide_valid' => true];
     }
 }

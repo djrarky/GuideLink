@@ -19,8 +19,8 @@ final class ChannelSourceFixtureValidator
             foreach ($this->directories($countryDir) as $providerDir) {
                 $provider = $this->providerKey($providerDir);
                 foreach ($this->directories($providerDir.'/Sources') as $sourceDir) {
-                    foreach (glob($sourceDir.'/*.html') ?: [] as $htmlPath) {
-                        $case = basename($htmlPath, '.html');
+                    foreach (array_merge(glob($sourceDir.'/*.html') ?: [], glob($sourceDir.'/*.json') ?: []) as $htmlPath) {
+                        $case = pathinfo($htmlPath, PATHINFO_FILENAME);
                         $source = strtolower(basename($sourceDir));
                         $label = implode('/', [$provider, $country, $source, $case]);
 

@@ -4,6 +4,8 @@ namespace AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK;
 
 use AppLocalPlugins\GuideLink\Sources\Contracts\ChannelSource;
 use AppLocalPlugins\GuideLink\Sources\Contracts\ProviderSource;
+use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Sources\ViewersVaultSource;
+use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\RegionCatalogue;
 use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\RegionParser;
 use AppLocalPlugins\GuideLink\Sources\SourceRegistry;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
@@ -20,9 +22,14 @@ class SkyUKSource implements ProviderSource
     /**
      * @return array{url: string, format: string, region_url: string, region_format: string}
      */
-    public function definition(string $sourceName): array
+    public function definition(string $sourceName, array $region = []): array
     {
-        return $this->source($sourceName)->definition();
+        $definition = $this->source($sourceName)->definition();
+        if ($sourceName === 'viewersvault' && ($region['country'] ?? '') === 'Ireland') {
+            $definition['url'] = ViewersVaultSource::IRELAND_URL;
+        }
+
+        return $definition;
     }
 
     /**
@@ -30,18 +37,11 @@ class SkyUKSource implements ProviderSource
      */
     public function resolveRegion(string $sourceName, string $content, int|string|null $regionValue, ?callable $fetch = null): array
     {
-        $parser = new RegionParser($sourceName);
-        if ($sourceName === 'viewersvault' && $fetch !== null
-            && $parser->parse($content) === [] && $parser->hasNamedRegionMatrix($content)) {
-            // ViewersVault's named matrix omits the number-to-region key. Resolve
-            // the selection with the supported Sky reference, without guessing a
-            // region or changing the source used for the channel lineup.
-            $reference = $this->source('tvchannellists')->definition();
-
-            return (new RegionParser('tvchannellists'))->resolve($fetch($reference['region_url']), $regionValue);
+        if ($sourceName === 'viewersvault') {
+            return (new RegionCatalogue)->resolve($regionValue);
         }
 
-        return $parser->resolve($content, $regionValue, $fetch);
+        return (new RegionParser($sourceName))->resolve($content, $regionValue, $fetch);
     }
 
     /**

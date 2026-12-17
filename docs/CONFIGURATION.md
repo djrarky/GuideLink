@@ -285,14 +285,17 @@ label, such as `UK / Ireland` or `United States`. The country folder name
 Set scraper API keys through **Data → Profiles → Scraper API Key**. GuideLink uses
 the saved profile key and does not read keys from container environment variables.
 
-ViewersVault's named country matrix no longer includes numbered Sky region
-definitions. When that layout is detected, GuideLink resolves the selected
-region using TVChannelLists' numbered Sky region reference, through the same
-configured scraper. Channel listings still come from ViewersVault. The extra
-reference request appears in the run log and uses the usual retry policy. If
-the reference is unavailable or does not contain the selected region, the
-refresh fails and retains the last-good lineup. Existing numbered ViewersVault
-layouts remain supported; no profile setting needs to change.
+ViewersVault downloads its own Sky Q JSON channel list. GuideLink bundles the
+47 Sky region definitions and selects the local BBC/ITV/STV/UTV service IDs;
+region 50 uses the separate Ireland list. There is one channel-list request per
+refresh and no external region-reference request. Unknown or ambiguous regions,
+missing required regional services and malformed JSON retain the last-good cache.
+
+For JSON, Scrape.do uses a basic request with residential proxies and browser
+rendering disabled. HTML sources retain their existing fetch settings. The run
+history records the response's `credits_used`, `credits_remaining` and HTTP
+status when Scrape.do supplies those headers, including charged 404 responses.
+These are actual reported costs, not estimates; domain pricing can change.
 
 ## Source Cache Behavior
 
@@ -316,7 +319,10 @@ in one profile does not stop independent profiles; completed and failed results
 are retained. Cancelled batches save completed profile results. Fresh caches do
 not require an API key just to read them. Permanent HTTP errors such as 401/403
 stop retries; HTTP 429 rate limits also stop immediate retries. Temporary failures
-retain the configured retry policy. A refresh run using a last-good cache after
+retain the configured retry policy. A successfully fetched page that fails parsing
+is not fetched again within that refresh. Failed refreshes do not renew cache
+freshness: an expired last-good cache remains usable, but the next scheduled
+refresh can try again. Standalone diagnostic requests do not use this cache. A refresh run using a last-good cache after
 an error is marked failed, including each affected profile in a batch. Results
 retain the `stale_fallback` decision, original fetch date and refresh error, so
 the failed refresh is visible without discarding usable cached data.
@@ -370,10 +376,12 @@ an identity hash so different regions and providers cannot share a cache by
 accident. Those names require one fresh fetch after upgrading from older cache
 paths; simple names such as `sky_uk_viewersvault_region_1` retain their paths.
 
-ViewersVault uses its current per-region channel tables. Regions such as Granada
-are linked from the index and fetched through the selected scraper. The previous
-ViewersVault summary-table format is no longer supported. TV Channel Lists uses
-its own current region summary table.
+The bundled Sky catalogue is `src/Sources/Countries/UK/SkyUK/sky-regions.json`.
+It records region names, service IDs, a revision and reference URLs. Channel names
+and numbers come from ViewersVault's current JSON; region catalogue changes ship
+with plugin updates. A documented, conditional UK correction preserves 5Drama
+on 150 and 5Action on 153 while the JSON still contains their old swapped slots;
+it stops applying once those exact outdated pairs change. TV Channel Lists continues to use its own region table.
 
 ## Channel handling
 

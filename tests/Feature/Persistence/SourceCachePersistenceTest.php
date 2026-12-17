@@ -243,7 +243,7 @@ class SourceCachePersistenceTest extends PluginFeatureTestCase
         Http::preventStrayRequests();
         [$context] = $this->context();
         $cache = new SourceCacheService;
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'scraping_api' => 'scrapedo']);
+        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'region' => '7', 'scraping_api' => 'scrapedo']);
         $entries = [['number' => 101, 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => []]];
         $cache->writeLastGood($config, $entries, []);
         $result = (new SourceRefreshService(new CountryRulesRepository, $cache))->refresh($config, $context);
@@ -258,7 +258,7 @@ class SourceCachePersistenceTest extends PluginFeatureTestCase
         Storage::fake('local');
         [$context] = $this->context();
         $cache = new SourceCacheService;
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'scraping_api' => 'scrapedo', 'scraping_api_key' => 'test-secret', 'max_retries' => 3, 'force_refresh' => true]);
+        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'region' => '7', 'scraping_api' => 'scrapedo', 'scraping_api_key' => 'test-secret', 'max_retries' => 3, 'force_refresh' => true]);
         $entries = [['number' => 101, 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => []]];
         $path = $cache->writeLastGood($config, $entries, []);
         $before = Storage::disk('local')->get($path);

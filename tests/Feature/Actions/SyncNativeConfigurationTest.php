@@ -404,11 +404,8 @@ class SyncNativeConfigurationTest extends PluginFeatureTestCase
         [$context, $playlist] = $this->context(applyPluginSchema: true, dryRun: false);
         $this->configure($context, $playlist, ['source_mode' => 'scraper_cache', 'min_channels' => 1, 'max_retries' => 1]);
         Http::fake([
-            'https://viewersvault.com/Region_mapping_on_Sky_*' => Http::response(
-                (string) file_get_contents(dirname(__DIR__, 2).'/Fixtures/Regions/viewersvault-index.html'),
-            ),
-            'https://viewersvault.com/List_of_channels_on_Sky_*' => Http::response(
-                (string) file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/ViewersVault/basic.html'),
+            'https://tvguide.viewersvault.com/json/channels-skyq-uk.json' => Http::response(
+                (string) file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/ViewersVault/basic.json'),
             ),
         ]);
 

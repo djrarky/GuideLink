@@ -136,6 +136,7 @@ class SourceRefreshService
             'region_name' => $region['name'] ?? '',
         ], log: true);
 
+        $definition = $source->definition($request->source, $region);
         $channelRaw = $this->cache->fetchFresh($scraper, $context, $config, $definition['url'], $definition['format']);
         $entries = $source->parseChannels($channelRaw, $region, $rules, $request->source);
         $previousCount = $this->cache->previousCount($config);

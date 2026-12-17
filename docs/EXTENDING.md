@@ -522,3 +522,18 @@ The validator and feature tests assert that:
 - API-key requirements are represented by `requires_api_key`.
 - Validation passes without needing external network access.
 - Source refresh can still fall back to the parsed last-good cache.
+
+### ViewersVault JSON and bundled regions
+
+The Sky Q source accepts the public UK and Ireland JSON lists. `SkyUKSource`
+resolves ViewersVault regions locally, then supplies a region-aware definition
+so only the appropriate country's list is downloaded. Provider `definition()`
+accepts an optional resolved region; its initial call still identifies any
+region feed needed by other sources.
+
+Maintain `SkyUK/sky-regions.json` when Sky changes regional primary service IDs.
+Keep its revision and references current. Require unambiguous region identities
+and test the selected BBC/ITV/STV feeds, country-specific numbers, Channel Islands
+exclusions and Ireland separately. Never silently substitute London when a
+selected regional service is missing. Synthetic JSON fixtures are packaged and
+validated alongside HTML fixtures. Raw live captures remain outside the repo.

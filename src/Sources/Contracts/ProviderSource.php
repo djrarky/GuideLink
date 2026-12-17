@@ -7,7 +7,7 @@ interface ProviderSource
     /**
      * @return array{url: string, format: string, region_url?: string, region_format?: string}
      */
-    public function definition(string $sourceName): array;
+    public function definition(string $sourceName, array $region = []): array;
 
     /**
      * Sources without a separate region feed receive empty content and may return [].

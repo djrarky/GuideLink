@@ -11,7 +11,7 @@ import zipfile
 
 TOP_LEVEL = ('plugin.json', 'Plugin.php', 'README.md', 'LICENSE.md', 'CONTRIBUTING.md')
 TREES = {'src': {'.php', '.json'}, 'docs': {'.md'},
-         'tests': {'.php', '.html', '.py'}, 'scripts': {'.php', '.py'}}
+         'tests': {'.php', '.html', '.json', '.py'}, 'scripts': {'.php', '.py'}}
 
 
 def build_release(root: Path, output: Path) -> Path:

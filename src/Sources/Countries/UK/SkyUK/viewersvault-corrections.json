@@ -1,0 +1,22 @@
+{
+  "revision": "2026-12-17",
+  "description": "The UK JSON still has the pre-21-October-2026 5Action/5Drama positions. Apply only while both exact outdated service/number pairs remain.",
+  "references": [
+    "https://www.channel5.com/how-to-watch-5drama",
+    "https://helpforum.sky.com/t5/What-s-On/Changes-to-the-TV-Guide-October-2026/m-p/5380386"
+  ],
+  "numbers": [
+    {
+      "sid": 3028,
+      "name": "5Drama",
+      "from": 153,
+      "to": 150
+    },
+    {
+      "sid": 1036,
+      "name": "5Action",
+      "from": 150,
+      "to": 153
+    }
+  ]
+}

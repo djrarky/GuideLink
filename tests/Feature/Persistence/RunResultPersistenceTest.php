@@ -259,13 +259,9 @@ class RunResultPersistenceTest extends PluginFeatureTestCase
     public function test_setup_checklist_prepares_missing_scraper_cache(): void
     {
         Storage::fake('local');
-        Http::fake([
-            'https://viewersvault.com/Region_mapping_on_Sky_*' => Http::response($this->regionHtml(), 200),
-            'https://viewersvault.com/List_of_channels_on_Sky_*' => Http::response(
-                (string) file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/ViewersVault/basic.html'),
-                200,
-            ),
-        ]);
+        Http::fake(['https://tvguide.viewersvault.com/json/channels-skyq-uk.json' => Http::response(
+            file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/ViewersVault/basic.json'),
+        )]);
 
         [$context, $playlist] = $this->context(applyPluginSchema: true, dryRun: false);
         $this->assignScraperProfile($context, $playlist);

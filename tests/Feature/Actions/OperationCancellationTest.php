@@ -48,7 +48,7 @@ class OperationCancellationTest extends PluginFeatureTestCase
         Storage::fake('local');
         [$context] = $this->context();
         $cache = new SourceCacheService;
-        $payload = $this->cacheConfig(['provider_source' => 'viewersvault', 'force_refresh' => true, 'max_retries' => 3]);
+        $payload = $this->cacheConfig(['provider_source' => 'viewersvault', 'region' => '1', 'force_refresh' => true, 'max_retries' => 3]);
         $entries = [['number' => 101, 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => []]];
         $cache->writeLastGood($payload, $entries, []);
         Http::fake(function () use ($context) {

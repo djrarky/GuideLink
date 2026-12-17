@@ -127,7 +127,7 @@ class NativeAlertTest extends PluginFeatureTestCase
         $cache->writeLastGood($config, $entries, ['fetched_at' => now()->toIso8601String()]);
         (new NativeAlertService)->sourceFailed($config, new RuntimeException('outage'), true, $context);
         $provider = Mockery::mock(ProviderSource::class);
-        $provider->shouldReceive('definition')->once()->andReturn(['url' => 'https://example.invalid/source', 'format' => 'html']);
+        $provider->shouldReceive('definition')->twice()->andReturn(['url' => 'https://example.invalid/source', 'format' => 'html']);
         $provider->shouldReceive('resolveRegion')->once()->andReturn(['name' => 'Test']);
         $provider->shouldReceive('parseChannels')->once()->andReturn($entries);
         $sources = Mockery::mock(SourceRegistry::class);

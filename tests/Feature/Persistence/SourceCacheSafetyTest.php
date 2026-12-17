@@ -122,7 +122,7 @@ class SourceCacheSafetyTest extends PluginFeatureTestCase
         $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'force_refresh' => true]);
         $latest = [['number' => 101, 'name' => 'Newer channel listing', 'category' => 'Entertainment', 'aliases' => []]];
         $provider = Mockery::mock(ProviderSource::class);
-        $provider->shouldReceive('definition')->once()->andReturn(['url' => 'https://example.invalid/source', 'format' => 'html']);
+        $provider->shouldReceive('definition')->twice()->andReturn(['url' => 'https://example.invalid/source', 'format' => 'html']);
         $provider->shouldReceive('resolveRegion')->once()->andReturn(['name' => 'Test']);
         $provider->shouldReceive('parseChannels')->once()->andReturnUsing(function () use ($cache, $config, $latest) {
             // Another worker completes after this fetch began but before it saves.
