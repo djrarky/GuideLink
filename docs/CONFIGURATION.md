@@ -297,6 +297,10 @@ history records the response's `credits_used`, `credits_remaining` and HTTP
 status when Scrape.do supplies those headers, including charged 404 responses.
 These are actual reported costs, not estimates; domain pricing can change.
 
+OloStep requests JSON feeds as plain text, preserving the upstream JSON rather
+than invoking its structured extraction mode. The source parser validates the
+returned text before replacing the cache. HTML sources keep their HTML format.
+
 ## Source Cache Behavior
 
 Parsed source caches are keyed by country, provider, source, and region:

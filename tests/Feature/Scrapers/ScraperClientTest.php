@@ -70,6 +70,25 @@ class ScraperClientTest extends PluginFeatureTestCase
         (new OloStepScraper)->fetch('https://example.test/source', 'html', 'secret-key', 5);
     }
 
+    public function test_olostep_downloads_json_as_text_without_structured_extraction(): void
+    {
+        $json = json_encode([['sid' => 1098, 'number' => '141 <small>(Ireland)</small>', 'name' => 'BBC One Northern Ireland HD']], JSON_UNESCAPED_SLASHES);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://api.olostep.com/v1/scrapes' => Http::response([
+                'result' => ['text_content' => $json, 'json_content' => null],
+            ]),
+        ]);
+
+        $body = (new OloStepScraper)->fetch('https://example.test/channels.json', 'json', 'secret-key', 5);
+
+        $this->assertSame($json, $body);
+        Http::assertSent(fn (Request $request): bool => $request['formats'] === ['text']
+            && $request['url_to_scrape'] === 'https://example.test/channels.json'
+            && ! isset($request['llm_extract']) && ! isset($request['parser']));
+        Http::assertSentCount(1);
+    }
+
     public function test_olostep_scraper_throws_for_http_failures(): void
     {
         Http::fake([
