@@ -17,8 +17,7 @@ use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
- * Per-playlist observations. Only the results and the next comparison can see
- * this history. It is never an input to matching or channel recovery.
+ * Read the baseline before matching and advance it only after successful sync.
  *
  * @phpstan-import-type MatchRow from ChannelMatcher
  * @phpstan-import-type WritePlanRow from WritePlanBuilder
@@ -30,23 +29,17 @@ final class ServiceIdentityObserver
 
     public function __construct(private readonly SkyServiceIndex $index = new SkyServiceIndex) {}
 
-    /**
-     * @param  list<SourceEntry>  $entries
-     * @param  list<MatchRow>  $matches
-     * @param  list<WritePlanRow>  $writes
-     * @return array<string, mixed>
-     */
-    public function observe(
-        Playlist $playlist, array $payload, array $guide, array $entries, array $matches, array $writes,
-        PluginExecutionContext $context, RunResultRepository $results,
-    ): array {
+    /** @param  list<SourceEntry>  $entries */
+    public function prepare(
+        Playlist $playlist, array $payload, array $guide, array $entries, PluginExecutionContext $context,
+    ): ServiceIdentitySnapshot {
         $source = SourceSettings::identity($payload);
         $mode = strtolower(Options::string($payload, [], 'source_mode', ProfileDefaults::SOURCE_MODE_SCRAPER_CACHE));
         if ($mode !== ProfileDefaults::SOURCE_MODE_SCRAPER_CACHE || $source['country'] !== 'uk' || $source['provider'] !== 'sky') {
-            return ['status' => 'unsupported'];
+            return new ServiceIdentitySnapshot(['status' => 'unsupported']);
         }
         if ($guide['importing'] ?? false) {
-            return ['status' => 'importing'];
+            return new ServiceIdentitySnapshot(['status' => 'importing']);
         }
 
         $scope = [
@@ -65,14 +58,47 @@ final class ServiceIdentityObserver
                 'identity_source' => $index !== null ? 'sky.services.json' : 'logo',
             ];
             if ($index !== null && array_diff_assoc($logos, $index)) {
-                return $counts + ['status' => 'conflict'];
+                return new ServiceIdentitySnapshot($counts + ['status' => 'conflict']);
             }
             // Never interpret broken, missing or duplicate IDs as removals.
             if (! $ids || count($ids) !== count($guide['map']) || array_diff_key($ids, $guide['labels'])) {
-                return $counts + ['status' => $ids ? 'incomplete' : 'unavailable'];
+                return new ServiceIdentitySnapshot($counts + ['status' => $ids ? 'incomplete' : 'unavailable']);
             }
 
             $services = $this->services($ids, $guide, $entries);
+            $previous = Schema::hasTable(self::TABLE) ? $this->previous($scope) : [];
+            if ($previous && max(array_column($previous, 'last_run_id')) > $context->run->id) {
+                return new ServiceIdentitySnapshot($counts + ['status' => 'superseded']);
+            }
+
+            return new ServiceIdentitySnapshot($counts, $scope, $services, $previous);
+        } catch (RunCancelled $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            $context->warning('Service identity lookup failed. Using ordinary matching.', [
+                ...$scope, 'exception' => $exception::class,
+            ]);
+
+            return new ServiceIdentitySnapshot(['status' => 'failed']);
+        }
+    }
+
+    /**
+     * @param  list<MatchRow>  $matches
+     * @param  list<WritePlanRow>  $writes
+     * @return array<string, mixed>
+     */
+    public function observe(
+        ServiceIdentitySnapshot $snapshot, array $matches, array $writes,
+        PluginExecutionContext $context, RunResultRepository $results,
+    ): array {
+        $counts = $snapshot->summary;
+        if (isset($counts['status'])) {
+            return $counts;
+        }
+        $scope = $snapshot->scope;
+        $services = $snapshot->services;
+        try {
             $matches = array_column($matches, null, 'channel_id');
             $writes = array_column($writes, 'native_changes', 'channel_id');
             $installed = Schema::hasTable(self::TABLE);
@@ -160,11 +186,15 @@ final class ServiceIdentityObserver
                 continue;
             }
 
-            $key = ServiceIdentityComparison::providerKey($match);
+            $key = ServiceIdentityComparison::providerKey($match['channel_uuid'], $match['_decision_state']);
             $prior = $previous[$sid]['confirmed_streams'][$id] ?? null;
-            $managed = ($prior['provider_key'] ?? null) === $key ? $prior['managed'] : [];
+            $managed = ($prior['provider_key'] ?? null) === $key
+                && $previous[$sid]['missing_since'] === null
+                && $previous[$sid]['stream_id'] === $services[$sid]['stream_id']
+                ? $prior['managed'] : [];
             $streams[$sid][$id] = [
                 'provider_key' => $key,
+                'provider_labels' => ServiceIdentityComparison::providerLabels($match['_decision_state']),
                 'managed' => array_intersect_key(($writes[$id] ?? []) + $managed, [
                     'channel' => true, 'stream_id_custom' => true, 'title_custom' => true, 'name_custom' => true,
                 ]),

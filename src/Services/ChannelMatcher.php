@@ -43,7 +43,7 @@ use Illuminate\Database\Eloquent\Collection;
  *     source_name: string, source_category: string, source_stream_id: string,
  *     candidate_summary: string, review_reason: string,
  *     alias_sets: array<int, string>, exclusion_reason: ''|'alias_unverified'|'fingerprint_unverified'|'provider_conflict'|'awaiting_provider'|'region_unverified',
- *     _native_originals: NativeMetadata, _decision_state: DecisionState
+ *     merge_deferred?: bool, _native_originals: NativeMetadata, _decision_state: DecisionState
  * }
  */
 class ChannelMatcher
@@ -101,9 +101,10 @@ class ChannelMatcher
         array $rules,
         ?PluginExecutionContext $context = null,
         array $quarantined = [],
+        ?ServiceIdentitySnapshot $identities = null,
     ): array {
         $rows = [];
-        foreach ($this->playlistMatches($channels, $sourceEntries, $thresholds, $rules, $context, $quarantined) as [$channel, $result]) {
+        foreach ($this->playlistMatches($channels, $sourceEntries, $thresholds, $rules, $context, $quarantined, identities: $identities) as [$channel, $result]) {
             $source = $result['source'];
 
             $rows[] = [
@@ -145,6 +146,7 @@ class ChannelMatcher
         ?PluginExecutionContext $context,
         array $quarantined,
         bool $coverage = false,
+        ?ServiceIdentitySnapshot $identities = null,
     ): \Generator {
         RunProgress::checkCancellation($context);
         $index = $this->sourceIndex($sourceEntries, $rules, $thresholds);
@@ -158,7 +160,7 @@ class ChannelMatcher
                 ]);
                 RunProgress::checkCancellation($context);
             }
-            $result = $this->match($channel, $index, $thresholds, isset($quarantined[$channel->id]));
+            $result = $this->match($channel, $index, $thresholds, isset($quarantined[$channel->id]), $identities);
             $source = $result['source'];
             if (empty($source['regional_names']) || ! MatchDecision::isConfirmed($result['decision'])) {
                 yield [$channel, $result];
@@ -306,8 +308,10 @@ class ChannelMatcher
      * @param  array<string, int|float>  $thresholds
      * @return MatchResult
      */
-    public function match(Channel $channel, array $sourceIndex, array $thresholds, bool $quarantined = false): array
-    {
+    public function match(
+        Channel $channel, array $sourceIndex, array $thresholds, bool $quarantined = false,
+        ?ServiceIdentitySnapshot $identities = null,
+    ): array {
         $rules = $sourceIndex['rules'];
         $names = array_map(fn (string $name): array => [
             'raw' => $name,
@@ -361,6 +365,14 @@ class ChannelMatcher
                 $result['decision'] = 'needs_review';
                 $result['review_reason'] = 'Alias changes a timeshift identity.';
             }
+        }
+
+        // Only reconsider an uncertain stored fingerprint, in its original
+        // HD/UHD index. Never use history to move or release a provider feed.
+        if (! $quarantined && ($result['exclusion_reason'] ?? '') === 'fingerprint_unverified'
+            && ($binding = $identities?->binding($channel, $source))
+            && $this->canContinueService($channel, $source, $sourceIndex, $binding)) {
+            return $this->matched('fingerprint', 1, 'sky_sid:'.$binding['sid'], $source);
         }
 
         // A saved custom label can continue matching after the original feed
@@ -607,6 +619,38 @@ class ChannelMatcher
         }
 
         return '';
+    }
+
+    /** The service must still agree with independent provider evidence. */
+    private function canContinueService(Channel $channel, array $source, array $index, array $binding): bool
+    {
+        $keys = $this->providerKeys($channel, $index);
+        if (! $keys || in_array('', $keys, true) || $this->providerConflict($channel, $keys, $source, $index) !== '') {
+            return false;
+        }
+
+        $old = $this->countryRules->normalize($binding['previous_name'], $index['rules']);
+        $current = $index['norm_by_number'][$source['number']];
+        [$oldNumbers, $oldShifts] = $this->identityMarkers($old);
+        [$numbers, $shifts] = $this->identityMarkers($current);
+        if ($oldShifts !== $shifts || ($numbers && $oldNumbers && $numbers !== $oldNumbers)
+            || UhdVariants::isUhd($binding['previous_name']) !== UhdVariants::isUhd($source['name'])) {
+            return false;
+        }
+
+        // Unknown or abbreviated names are safe only while the confirmed
+        // provider labels are unchanged. Never accept another exact owner.
+        foreach ($keys as $key) {
+            $hits = $this->providerHits($key, $index);
+            if ($hits === [] && $binding['same_labels']) {
+                continue;
+            }
+            if (array_keys($hits) !== [$source['number']]) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Only repair the paired labels at an unchanged, uniquely corroborated guide position. */

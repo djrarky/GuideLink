@@ -9,13 +9,21 @@ use AppLocalPlugins\GuideLink\Support\MatchDecision;
 final class ServiceIdentityComparison
 {
     /** Do not store provider identifiers, URLs or credentials in the observation table. */
-    public static function providerKey(array $match): string
+    public static function providerKey(?string $uuid, array $original): string
     {
-        $original = $match['_decision_state'];
-
         return hash('sha256', json_encode([
-            $match['channel_uuid'], $original['source_id'] ?? null, $original['stream_id'] ?? null,
+            $uuid, $original['source_id'] ?? null, $original['stream_id'] ?? null,
         ], JSON_THROW_ON_ERROR));
+    }
+
+    /** Detect provider relabelling independently of stable stream identifiers. */
+    public static function providerLabels(array $state): ?string
+    {
+        $title = $state['title'] ?? '';
+        $name = $state['name'] ?? '';
+
+        return trim($title) === '' && trim($name) === ''
+            ? null : hash('sha256', json_encode([$title, $name], JSON_THROW_ON_ERROR));
     }
 
     /** Services are keyed by SID, matches by playlist channel ID. */
@@ -68,7 +76,7 @@ final class ServiceIdentityComparison
             $match = $matches[$id] ?? null;
             $outcome = match (true) {
                 ! $match => 'out_of_scope_or_absent',
-                self::providerKey($match) !== $binding['provider_key'] => 'provider_key_changed',
+                self::providerKey($match['channel_uuid'], $match['_decision_state']) !== $binding['provider_key'] => 'provider_key_changed',
                 ! MatchDecision::isConfirmed($match['decision']) => $match['decision'],
                 isset($streams[$prior['service_id']][$id]) => 'same_service',
                 default => 'different_service',

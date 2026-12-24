@@ -9,7 +9,7 @@ and keeps their names, numbers, and groups aligned with provider listings.
 - Fetch Sky Q channels, regional mappings and seasonal names from TV Channel Lists in one request and keep the last validated lineup if a refresh fails.
 - Report failures, cache fallback and recovery through m3u-editor's native notifications and alert channels, with persistent duplicate suppression.
 - Preview matches and channel changes before applying them.
-- [Track Sky service changes](docs/CONFIGURATION.md#sky-service-observations) and see how existing matches handled each rename or move.
+- [Track Sky service changes](docs/CONFIGURATION.md#sky-service-observations) and keep confirmed streams together through seasonal renames.
 - Reject ambiguous source data and stale write plans; retain partial results when a run is cancelled or fails.
 - Configure recurring native EPG Maps after matching names to the numbered lineup; m3u-editor maintains EPG associations and programme-guide logo preferences.
 - Choose EPG or provider logos while retaining custom logo overrides.

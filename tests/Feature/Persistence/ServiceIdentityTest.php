@@ -70,6 +70,58 @@ class ServiceIdentityTest extends PluginFeatureTestCase
         $this->assertSame('SkySp F1 HD', DB::table(ServiceIdentityObserver::TABLE)->sole()->guide_name);
     }
 
+    public function test_verified_sid_relabels_a_managed_feed_from_the_listing_and_preview_is_read_only(): void
+    {
+        Bus::fake();
+        Storage::fake('local');
+        Http::preventStrayRequests();
+        [$apply, $playlist, $epg, $channel] = $this->setupSky();
+        $payload = ['playlist_id' => $playlist->id];
+        $channel->forceFill([
+            'name' => 'UK: SKY SPORTS DARTS HD', 'title' => 'UK: SKY SPORTS DARTS HD',
+            'name_custom' => null, 'title_custom' => null,
+        ])->saveQuietly();
+        $cache = new SourceCacheService;
+        $config = $cache->config(['region' => '7', 'min_channels' => 1], []);
+        $listing = fn (string $name) => $cache->writeLastGood($config, [
+            ['number' => 407, 'name' => $name, 'category' => 'Sports', 'aliases' => []],
+        ], ['channel_count' => 1]);
+        $listing('Sky Sports Darts');
+        EpgChannel::where('epg_id', $epg->id)->update(['name' => 'SkySp DartsHD']);
+        $baseline = $this->runGuideLinkAction('apply_sync_playlist', $payload, $apply);
+        $this->assertTrue($baseline->success, $baseline->summary);
+        $this->assertSame('Sky Sports Darts', $channel->refresh()->title_custom);
+        $before = DB::table(ServiceIdentityObserver::TABLE)->sole();
+        $this->assertStringNotContainsString('UK: SKY SPORTS DARTS HD', $before->confirmed_streams);
+
+        // The provider continues to call it Darts. Sky and the listing revert.
+        $listing('Sky Sports F1');
+        EpgChannel::where('epg_id', $epg->id)->update(['name' => 'SkySp F1 HD', 'icon' => null]);
+        $index = $this->importedGuide($epg);
+        Http::fake([self::INDEX => fn () => Http::response($index)]);
+        $preview = new PluginExecutionContext($apply->plugin, $apply->run, 'test', true, null, $apply->user, []);
+        $plan = $this->runGuideLinkAction('sync_playlist', $payload, $preview);
+        $this->assertTrue($plan->success, $plan->summary);
+        $this->assertSame('sky.services.json', $plan->data['service_identities']['identity_source']);
+        $this->assertSame(1, $plan->data['totals']['matched']);
+        $this->assertSame('Sky Sports Darts', $channel->refresh()->title_custom);
+        $this->assertEquals($before, DB::table(ServiceIdentityObserver::TABLE)->sole());
+        $this->assertDatabaseHas(RunResultRepository::TABLE, [
+            'result_type' => 'sync_match', 'channel_id' => $channel->id, 'reason' => 'sky_sid:3835',
+        ]);
+        Http::assertSentCount(1);
+
+        $sync = $this->runGuideLinkAction('apply_sync_playlist', $payload, $apply);
+        $this->assertTrue($sync->success, $sync->summary);
+        $this->assertSame('Sky Sports F1', $channel->refresh()->title_custom);
+        $this->assertSame('Sky Sports F1', $channel->name_custom);
+        $this->assertSame('407.uk', $channel->stream_id_custom);
+        $again = $this->runGuideLinkAction('apply_sync_playlist', $payload, $apply);
+        $this->assertSame(0, $again->data['totals']['channels_written']);
+        $this->assertSame(1, $again->data['service_identities']['confirmed_streams']);
+        Http::assertSentCount(3);
+    }
+
     public function test_invalid_or_unavailable_index_uses_the_whole_logo_set_and_conflicts_do_not_advance_history(): void
     {
         Storage::fake('local');
@@ -85,7 +137,7 @@ class ServiceIdentityTest extends PluginFeatureTestCase
         $conflict = $index;
         $conflict['services']['407.uk']['service_id'] = '8888';
         $sequence->push($conflict);
-        $observe = fn () => (new ServiceIdentityObserver)->observe(
+        $observe = fn () => $this->observe(
             $playlist, ['region' => '7'], $guide, [], [], [], $apply, new RunResultRepository,
         );
         for ($i = 0; $i < 8; $i++) {
@@ -297,10 +349,10 @@ class ServiceIdentityTest extends PluginFeatureTestCase
     {
         [$context, $playlist] = $this->context(true, false);
         $epg = $this->guideEpgId($context);
-        $result = (new ServiceIdentityObserver)->observe($playlist, ['source_mode' => 'native_playlist'],
+        $result = $this->observe($playlist, ['source_mode' => 'native_playlist'],
             [], [], [], [], $context, new RunResultRepository);
         $this->assertSame('unsupported', $result['status']);
-        $importing = (new ServiceIdentityObserver)->observe($playlist, [],
+        $importing = $this->observe($playlist, [],
             ['importing' => true], [], [], [], $context, new RunResultRepository);
         $this->assertSame('importing', $importing['status']);
         $this->assertDatabaseCount(ServiceIdentityObserver::TABLE, 0);
@@ -326,7 +378,7 @@ class ServiceIdentityTest extends PluginFeatureTestCase
             $matches[$id] = ['channel_id' => $id] + $match;
             $writes[] = ['channel_id' => $id, 'native_changes' => ['title_custom' => 'Sky Cinema Christmas']];
         }
-        $observe = fn (string $name, array $rows, array $plan) => (new ServiceIdentityObserver)->observe(
+        $observe = fn (string $name, array $rows, array $plan) => $this->observe(
             $playlist, ['region' => '7'], $guide, [['number' => 302, 'name' => $name]],
             $rows, $plan, $context, new RunResultRepository,
         );
@@ -349,6 +401,16 @@ class ServiceIdentityTest extends PluginFeatureTestCase
         $this->assertSame([], $bindings[2]['managed']);
     }
 
+    private function observe(
+        Playlist $playlist, array $payload, array $guide, array $entries, array $matches, array $writes,
+        PluginExecutionContext $context, RunResultRepository $results,
+    ): array {
+        $observer = new ServiceIdentityObserver;
+        $snapshot = $observer->prepare($playlist, $payload, $guide, $entries, $context);
+
+        return $observer->observe($snapshot, $matches, $writes, $context, $results);
+    }
+
     private function record(
         PluginExecutionContext $context, Playlist $playlist, int $epg, array $slots,
         string $region = '7', ?RunResultRepository $results = null,
@@ -360,7 +422,7 @@ class ServiceIdentityTest extends PluginFeatureTestCase
             $guide['icons'][$number] = self::LOGO.$sid.'.png';
         }
 
-        return (new ServiceIdentityObserver)->observe($playlist, ['region' => $region], $guide, [], [], [],
+        return $this->observe($playlist, ['region' => $region], $guide, [], [], [],
             $context, $results ?? new RunResultRepository);
     }
 

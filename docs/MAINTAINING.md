@@ -35,13 +35,14 @@ action's `GuideLinkServices` factory throughout the batch.
 | --- | --- | --- |
 | Resolve inputs | `PlaylistRunResolver`, `PlaylistResolver`, `GuideMapService` | Resolve the profile, check playlist/guide access and reject ambiguous guide mappings. |
 | Prepare source | `SourceCacheService`, `SourceRefreshService`, `ParsedSourceLoader`, `ProfileAliasResolver` | Validate source data, add current guide identities and apply valid profile aliases. |
+| Read Sky identities | `ServiceIdentityObserver::prepare`, `ServiceIdentitySnapshot` | Validate the guide once and read the last successful baseline for this playlist, guide and region. |
 | Select and match | `ChannelRepository`, `ScopeFilter`, `ChannelMatcher` | Read live channels, record exclusions and produce matching decisions without editing channels. |
 | Plan changes | `WritePlanBuilder`, `GroupSyncService`, `ChannelQuarantineService` | Calculate metadata differences, managed groups, quarantine and eligible provider-group cleanup. |
 | Apply native settings | `PlaylistSetupService`, `AutoMergeSetupService`, `ScrubberSetupService` | Apply profile configuration and save its audit records. Sync does not start a scan. |
 | Apply channel policy | `GroupSyncService`, `ChannelWriter`, `ChannelQuarantineService` | Ensure destination groups exist, update metadata, then quarantine unconfirmed channels. |
 | Recover matches | `MatchedChannelRecoveryService`, `MatchedChannelMerge` | Restore merge eligibility, select primaries and rebuild native failovers for confirmed matches; then disable eligible provider groups. |
 | Hand off EPG mapping | `EpgMappingSetupService` | Configure the playlist-wide recurring native map and dispatch `MapPlaylistChannelsToEpg` after successful channel policy writes. Native jobs own channel selection, matching, association and completion. |
-| Observe service changes | `ServiceIdentityObserver`, `ServiceIdentityComparison` | Compare guide snapshots after playlist policy and native setup succeed. Report the existing matcher's decisions without modifying them. |
+| Observe service changes | `ServiceIdentityObserver`, `ServiceIdentityComparison` | Report service changes and advance the baseline only on successful apply, after rechecking run order under lock. |
 | Schedule measurements | `StreamProbeService` | Plan confirmed live streams with missing or old dates. After success, optionally dispatch one native `ProbeChannelStreamsChunk` job. |
 | Report | `WritePlanBuilder::summary`, `RunResultRepository` | Persist decisions and plans, and return counts, errors and cancellation status. |
 
@@ -132,12 +133,25 @@ their last names, position, confirmed stream snapshot and `last_seen_at`.
 Later sightings replace that snapshot. Detailed transitions follow the
 normal run retention policy in Results.
 
-The per-service snapshot includes only confirmed playlist channel IDs,
-a digest of their UUID and original provider identifiers, and the identity
-fields GuideLink has written for those bindings. Existing custom labels do
-not prove ownership. A change in provider key resets that evidence. Compare
-the previous fields against the pre-write decision state to detect intervening
-edits. A provider can reuse identifiers, so these counts are diagnostic only.
+The per-service snapshot holds confirmed playlist channel IDs, separate
+digests for provider identity and provider labels, and the identity fields
+GuideLink wrote. A provider key change, move or absence breaks continuity.
+Existing custom labels alone cannot establish ownership. Never infer a missing
+provider-label digest from the current labels.
+
+Sync and coverage use the same snapshot rules. `ServiceIdentitySnapshot::binding`
+checks both managed labels and the unchanged guide position before
+`ChannelMatcher::canContinueService` checks raw provider evidence in the
+selected HD or UHD index. Only an unheld `fingerprint_unverified` decision
+is eligible. Do not add old names to the shared alias index. A guide-only
+entry, an explicit provider conflict or a different timeshift cannot qualify.
+
+Before sorting, `ChannelQuarantineService::preservePartialGroups` checks
+existing failover links for preserved uncertain members. Confirmed peers
+keep metadata writes, but skip sort changes and recovery for that pass.
+Quarantined streams and explicit provider conflicts do not defer recovery.
+This keeps an existing backup from becoming a second visible primary or
+taking a rank still occupied by a preserved sibling.
 
 ## Transactions And Partial Results
 

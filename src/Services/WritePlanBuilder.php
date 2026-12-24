@@ -89,6 +89,10 @@ class WritePlanBuilder
                 'logo_type' => $logoSource === 'channel' ? 'channel' : $current['logo_type'],
             ];
 
+            if (! empty($matchRow['merge_deferred'])) {
+                $desired['sort_order'] = $current['sort_order'];
+            }
+
             $changes = [];
             $nativeChanges = [];
             foreach (ChannelAttributes::NATIVE_METADATA_FIELDS as $field => $column) {

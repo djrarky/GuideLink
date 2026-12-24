@@ -602,8 +602,27 @@ that SID and which matching rules prevented confirmation. A change in the
 provider identifier is counted separately. A SID describes the guide service.
 It cannot verify the content of an IPTV feed.
 
-These observations never assign aliases, change matching or release held
-streams. An import in progress, missing labels or an incomplete set of SIDs
+**After upgrading from observation-only tracking**, run one normal sync
+before the next rename. It records a digest of the provider's original
+name and title for each confirmed stream. A preview cannot record this.
+Older records can still help when the provider names uniquely identify
+the current service.
+
+During a rebrand, GuideLink can refresh an uncertain stored match if the
+same Sky service is still at the same number and guide ID. Both saved labels
+must still be the ones GuideLink wrote, with the same provider identifiers.
+Provider labels must be unchanged or uniquely match the current service.
+The full display name always comes from TV Channel Lists. Look for
+`sky_sid:7202` in **Results** for an example of this decision on 857.
+
+History cannot release a held stream, move a feed, or resolve a provider
+conflict. If part of an existing failover group is preserved for review,
+GuideLink can update confirmed labels while leaving the primary and backup
+order alone. Those confirmed results show `merge_deferred`. A later sync
+resumes recovery when the uncertainty clears. A confirmed conflict still
+follows the configured quarantine policy.
+
+An import in progress, missing labels or an incomplete set of SIDs
 leave the previous baseline intact. A `conflict` means that an otherwise
 valid index and a recognised logo disagree on an ID. GuideLink preserves
 the baseline so you can check the guide pair before the next sync.

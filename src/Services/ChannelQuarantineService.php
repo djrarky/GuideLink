@@ -37,6 +37,45 @@ class ChannelQuarantineService
     }
 
     /**
+     * Never rebuild part of an existing group. A confirmed backup would become
+     * a standalone primary, or reuse the rank of an unconfirmed sibling.
+     * Only linked, preserved fingerprints defer recovery. Quarantine and
+     * recovery of actual provider conflicts keep their normal precedence.
+     *
+     * @param  list<MatchRow>  $matches
+     * @param  array<int, object>  $quarantined
+     * @return list<MatchRow>
+     */
+    public function preservePartialGroups(Playlist $playlist, array $matches, array $quarantined): array
+    {
+        $pending = [];
+        foreach ($matches as $match) {
+            $id = $match['channel_id'];
+            if (! isset($quarantined[$id]) && MatchDecision::isPreserved($match)
+                && $match['stream_id'] !== '' && $match['stream_id'] === $match['source_stream_id']) {
+                $pending[$id] = $match['stream_id'];
+            }
+        }
+        if (! $pending) {
+            return $matches;
+        }
+
+        $links = $this->failoverLinks($playlist, array_keys($pending))
+            ->get(['channel_id', 'channel_failover_id']);
+        $deferred = [];
+        foreach ($links as $link) {
+            $deferred[$pending[$link->channel_id] ?? $pending[$link->channel_failover_id]] = true;
+        }
+        foreach ($matches as $i => $match) {
+            if (isset($deferred[$match['source_stream_id']]) && MatchDecision::isConfirmed($match['decision'])) {
+                $matches[$i]['merge_deferred'] = true;
+            }
+        }
+
+        return $matches;
+    }
+
+    /**
      * Plan from matching decisions, never from whether metadata happened to change.
      *
      * @param  Collection<int, Channel>  $channels

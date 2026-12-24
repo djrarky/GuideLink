@@ -30,7 +30,8 @@ class MatchedChannelRecoveryService
      */
     public function apply(Playlist $playlist, array $matches, array $writePlan, PluginExecutionContext $context, array $positions = []): array
     {
-        $matches = array_column(array_filter($matches, fn (array $row): bool => MatchDecision::isConfirmed($row['decision'])), null, 'channel_id');
+        $matches = array_column(array_filter($matches, fn (array $row): bool => empty($row['merge_deferred'])
+            && MatchDecision::isConfirmed($row['decision'])), null, 'channel_id');
         $result = ['candidates' => count($matches), 'merge_restored' => 0, 'enabled' => 0, 'disabled' => 0, 'failed' => 0, 'aborted' => false, 'errors' => []];
         if ($matches === [] || $context->dryRun) {
             return $result;

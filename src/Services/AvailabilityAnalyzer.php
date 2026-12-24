@@ -95,8 +95,9 @@ class AvailabilityAnalyzer
         ?PluginExecutionContext $context = null,
         ?array $failoverSummaries = null,
         array $quarantined = [],
+        ?ServiceIdentitySnapshot $identities = null,
     ): array {
-        $matchesBySourceNumber = $this->matchesBySourceNumber($sourceEntries, $channels, $thresholds, $rules, $context, $quarantined);
+        $matchesBySourceNumber = $this->matchesBySourceNumber($sourceEntries, $channels, $thresholds, $rules, $context, $quarantined, $identities);
         $rows = [];
 
         foreach ($sourceEntries as $source) {
@@ -194,11 +195,11 @@ class AvailabilityAnalyzer
      * @param  array<int, object>  $quarantined
      * @return array<int, array<int, array{channel: Channel, decision: string, score: int, matched_on: string}>>
      */
-    private function matchesBySourceNumber(array $sourceEntries, Collection $channels, array $thresholds, array $rules, ?PluginExecutionContext $context, array $quarantined): array
+    private function matchesBySourceNumber(array $sourceEntries, Collection $channels, array $thresholds, array $rules, ?PluginExecutionContext $context, array $quarantined, ?ServiceIdentitySnapshot $identities): array
     {
         $matches = [];
 
-        $results = $this->matcher->playlistMatches($channels, $sourceEntries, $thresholds, $rules, $context, $quarantined, coverage: true);
+        $results = $this->matcher->playlistMatches($channels, $sourceEntries, $thresholds, $rules, $context, $quarantined, coverage: true, identities: $identities);
         foreach ($results as [$channel, $result]) {
             $source = $result['source'];
             if (! is_array($source) || ! isset($source['number'])) {

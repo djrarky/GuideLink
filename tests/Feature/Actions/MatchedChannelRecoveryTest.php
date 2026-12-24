@@ -8,7 +8,9 @@ use App\Models\Channel;
 use App\Models\Group;
 use App\Models\Playlist;
 use AppLocalPlugins\GuideLink\Services\ChannelMatcher;
+use AppLocalPlugins\GuideLink\Services\ChannelQuarantineService;
 use AppLocalPlugins\GuideLink\Services\MatchedChannelRecoveryService;
+use AppLocalPlugins\GuideLink\Services\WritePlanBuilder;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 use Illuminate\Database\Eloquent\Collection;
@@ -92,6 +94,44 @@ class MatchedChannelRecoveryTest extends PluginFeatureTestCase
         $this->assertSame($before, $channels->last()->refresh()->getAttributes());
         $this->assertSame($preservedBefore, $preserved->refresh()->getAttributes());
         $this->assertDatabaseCount('channel_failovers', 0);
+    }
+
+    public function test_a_partial_group_keeps_its_primary_and_backup_order_until_review_clears(): void
+    {
+        [$context, $playlist, $channels] = $this->fixture();
+        $master = $channels->first();
+        $extra = $master->replicate(['source_id']);
+        $extra->forceFill(['source_id' => 'extra', 'url' => 'https://example.test/extra'])->saveQuietly();
+        $channels->push($extra);
+        foreach ($channels as $rank => $channel) {
+            $channel->forceFill(['enabled' => ! $rank, 'can_merge' => true, 'sort' => $rank ? '101.0001' : 101])->saveQuietly();
+            if ($rank) {
+                DB::table('channel_failovers')->insert([
+                    'user_id' => $playlist->user_id, 'channel_id' => $master->id,
+                    'channel_failover_id' => $channel->id, 'sort' => $rank,
+                ]);
+            }
+        }
+        $links = fn () => DB::table('channel_failovers')->orderBy('sort')->get()->all();
+        $before = $links();
+        $quarantine = new ChannelQuarantineService;
+        $matches = $this->matchRows($playlist, $channels);
+        foreach ([0 => 'fingerprint_unverified', 1 => 'alias_unverified'] as $index => $reason) {
+            $partial = $matches;
+            $partial[$index]['decision'] = 'needs_review';
+            $partial[$index]['exclusion_reason'] = $reason;
+            $planned = $quarantine->preservePartialGroups($playlist, $partial, []);
+            $this->assertCount(2, array_column($planned, 'merge_deferred'));
+            $this->assertSame([], (new WritePlanBuilder)->rows($planned, []));
+            $result = (new MatchedChannelRecoveryService)->apply($playlist, $planned, [], $context);
+            $this->assertSame(0, $result['candidates']);
+            $this->assertEquals($before, $links());
+            $this->assertSame([$master->id], $channels->fresh()->where('enabled', true)->modelKeys());
+            $this->assertSame($partial, $quarantine->preservePartialGroups($playlist, $partial, [$channels[$index]->id => (object) []]));
+            $partial[$index]['exclusion_reason'] = 'provider_conflict';
+            $this->assertSame($partial, $quarantine->preservePartialGroups($playlist, $partial, []));
+        }
+        $this->assertSame($matches, $quarantine->preservePartialGroups($playlist, $matches, []));
     }
 
     public function test_configured_preferred_playlist_can_supply_the_primary(): void
