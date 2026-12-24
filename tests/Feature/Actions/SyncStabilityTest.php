@@ -9,6 +9,7 @@ use App\Jobs\MergeChannels;
 use App\Jobs\ProbeChannelStreamsChunk;
 use App\Jobs\ProcessM3uImportChunk;
 use App\Jobs\ProcessM3uImportComplete;
+use App\Listeners\SyncListener;
 use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\EpgChannel;
@@ -325,6 +326,56 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertDatabaseMissing('channel_failovers', ['channel_id' => $high->id, 'channel_failover_id' => $duplicate->id]);
     }
 
+    public function test_an_equal_lower_id_backup_cannot_displace_the_primary_during_sync_or_native_rebuild(): void
+    {
+        [$context, $playlist] = $this->configured();
+        $video = fn (int $width, int $height): array => [['stream' => compact('width', 'height') + ['codec_type' => 'video']]];
+        $common = ['channel' => 101, 'sort' => 101, 'catchup' => '1', 'last_scrubber_live' => true,
+            'stream_id_custom' => 'bbc.one', 'stream_stats' => $video(1920, 1080)];
+        $backup = $this->channel($playlist, [...$common, 'enabled' => false]);
+        $primary = $this->channel($playlist, $common);
+        $this->sync($this->previewContext($context), $playlist);
+        $this->assertEquals(101, $backup->refresh()->sort);
+        $this->sync($context, $playlist);
+
+        $rebuild = function (Channel $winner, Channel $other) use ($playlist): void {
+            $this->assertEquals(101, $winner->refresh()->sort);
+            $this->assertEquals(101.0001, $other->refresh()->sort);
+            $this->assertEquals(101, $other->channel);
+            $job = SyncListener::getMergeJob($playlist->fresh());
+            $job->forceCompleteRemerge = true;
+            $job->handle();
+            $this->assertTrue($winner->refresh()->enabled);
+            $this->assertFalse($other->refresh()->enabled);
+            $this->assertDatabaseHas('channel_failovers', ['channel_id' => $winner->id, 'channel_failover_id' => $other->id]);
+        };
+        $rebuild($primary, $backup);
+        $this->assertSame(0, $this->sync($context, $playlist)->data['writes']['channels_written']);
+
+        // Equal catch-up, better video. The new winner keeps the tie-break
+        // even if the old feed catches up before the next native rebuild.
+        $backup->forceFill(['stream_stats' => $video(3840, 2160)])->saveQuietly();
+        $this->sync($context, $playlist);
+        $primary->forceFill(['stream_stats' => $video(3840, 2160)])->saveQuietly();
+        $rebuild($backup, $primary);
+        $backup->forceFill(['last_scrubber_live' => false])->saveQuietly();
+        $this->sync($context, $playlist);
+        $rebuild($primary, $backup);
+    }
+
+    public function test_visible_duplicates_keep_the_normal_sort_and_existing_master_on_ties(): void
+    {
+        [$context, $playlist] = $this->configured(['auto_merge_deactivate_failover' => false]);
+        $backup = $this->channel($playlist);
+        $primary = $this->channel($playlist);
+        ChannelFailover::create(['user_id' => $context->user->id, 'channel_id' => $primary->id, 'channel_failover_id' => $backup->id]);
+        $this->sync($context, $playlist);
+        $this->assertEquals(101, $primary->refresh()->sort);
+        $this->assertEquals(101, $backup->refresh()->sort);
+        $this->assertTrue($backup->enabled);
+        $this->assertDatabaseHas('channel_failovers', ['channel_id' => $primary->id, 'channel_failover_id' => $backup->id]);
+    }
+
     public function test_refresh_keeps_catchup_ahead_of_a_higher_resolution_backup(): void
     {
         [$context, $playlist] = $this->configured([
@@ -506,6 +557,54 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertSame('bbc.two', $feed->refresh()->stream_id_custom);
         $this->assertTrue($feed->enabled);
         $this->assertDatabaseMissing('channel_failovers', ['channel_id' => $primary->id, 'channel_failover_id' => $feed->id]);
+    }
+
+    public function test_the_local_itv_feed_excludes_generic_primaries_and_backups_until_the_provider_confirms_the_region(): void
+    {
+        [$context, $playlist] = $this->configured(['disable_other_groups' => true]);
+        $settings = json_decode(DB::table(ProfileRepository::PROFILES_TABLE)->value('settings'), true);
+        EpgChannel::factory()->createQuietly([
+            'epg_id' => $settings['guide_epg_id'], 'user_id' => $context->user->id,
+            'channel_id' => '103.uk', 'name' => 'ITV1 HD', 'display_name' => '103',
+        ]);
+        $source = ['source_mode' => 'scraper_cache', 'min_channels' => 1, 'country' => 'uk',
+            'provider' => 'sky', 'provider_source' => 'tvchannellists', 'region' => '7'];
+        $this->settings($source);
+        $cache = new SourceCacheService;
+        $store = fn (array $metadata) => $cache->writeLastGood($cache->config($source, []), [
+            ['number' => 103, 'name' => 'ITV1', 'category' => 'Entertainment', 'aliases' => []],
+        ], ['channel_count' => 1, ...$metadata]);
+        $store(['region_name' => 'Granada']);
+        $saved = ['channel' => 103, 'stream_id_custom' => '103.uk', 'title_custom' => 'ITV1', 'name_custom' => 'ITV1'];
+        $generic = $this->channel($playlist, [...$saved, 'catchup' => '1', 'stream_id' => 'itv1.uk',
+            'name' => 'UK: ITV 1 4K ◉', 'title' => 'UK: ITV 1 4K ◉']);
+        $backup = $this->channel($playlist, [...$saved, 'name' => 'ITV1', 'title' => 'ITV1', 'enabled' => false]);
+        // No local evidence on a generic-only playlist.
+        $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['planned']);
+        $local = $this->channel($playlist, [...$saved, 'enabled' => false, 'stream_id' => 'ITVGranada.uk',
+            'name' => 'UK: ITV GRANADA ◉', 'title' => 'UK: ITV GRANADA ◉']);
+        $preview = $this->sync($this->previewContext($context), $playlist);
+        $this->assertSame(2, $preview->data['quarantine']['planned']);
+        $this->assertTrue($generic->refresh()->enabled);
+        $this->assertFalse($local->refresh()->enabled);
+        // Newer snapshots use the actual ITV column even when the Sky area differs.
+        $store(['region_name' => 'Different area', 'region_fields' => ['itv' => 'Granada']]);
+        $this->sync($context, $playlist);
+        $this->assertTrue($local->refresh()->enabled);
+        foreach ([$generic, $backup] as $feed) {
+            $this->assertFalse($feed->refresh()->enabled);
+            $this->assertFalse((bool) $feed->can_merge);
+            $this->assertDatabaseMissing('channel_failovers', ['channel_id' => $feed->id]);
+            $this->assertDatabaseMissing('channel_failovers', ['channel_failover_id' => $feed->id]);
+        }
+        SyncListener::getMergeJob($playlist->fresh())->handle();
+        $this->assertDatabaseCount('channel_failovers', 0);
+        $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['planned']);
+        $generic->forceFill(['title' => 'ITV 1 Granada HD', 'name' => 'ITV 1 Granada HD'])->saveQuietly();
+        $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['released']);
+        $this->assertTrue((bool) $generic->refresh()->can_merge);
+        $this->assertTrue($generic->enabled);
+        $this->assertDatabaseHas('channel_failovers', ['channel_id' => $generic->id, 'channel_failover_id' => $local->id]);
     }
 
     public function test_needs_review_channels_are_quarantined_without_changing_their_matching_decision(): void

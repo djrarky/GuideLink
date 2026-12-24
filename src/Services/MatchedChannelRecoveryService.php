@@ -25,9 +25,10 @@ class MatchedChannelRecoveryService
      *
      * @param  list<MatchRow>  $matches
      * @param  list<WritePlanRow>  $writePlan
+     * @param  array<int, int>  $positions
      * @return array<string, mixed>
      */
-    public function apply(Playlist $playlist, array $matches, array $writePlan, PluginExecutionContext $context): array
+    public function apply(Playlist $playlist, array $matches, array $writePlan, PluginExecutionContext $context, array $positions = []): array
     {
         $matches = array_column(array_filter($matches, fn (array $row): bool => MatchDecision::isConfirmed($row['decision'])), null, 'channel_id');
         $result = ['candidates' => count($matches), 'merge_restored' => 0, 'enabled' => 0, 'disabled' => 0, 'failed' => 0, 'aborted' => false, 'errors' => []];
@@ -38,7 +39,7 @@ class MatchedChannelRecoveryService
 
         try {
             $context->heartbeat('Selecting primaries and backups for confirmed matches.');
-            $changes = DB::transaction(function () use ($playlist, $matches, $writes, $context): array {
+            $changes = DB::transaction(function () use ($playlist, $matches, $writes, $context, $positions): array {
                 RunProgress::checkCancellation($context);
                 $channels = Channel::query()->where('playlist_id', $playlist->id)
                     ->where('user_id', $playlist->user_id)->where('is_vod', false)
@@ -61,13 +62,13 @@ class MatchedChannelRecoveryService
                 if (! $native) {
                     throw new \RuntimeException('Native auto-merge is unavailable; matched channels could not be recovered.');
                 }
-                Channel::withoutEvents(function () use ($channels, $native, $playlist, $context): void {
+                Channel::withoutEvents(function () use ($channels, $native, $playlist, $context, $positions): void {
                     foreach ($channels as $channel) {
                         if (! $channel->can_merge) {
                             $channel->update(['can_merge' => true]);
                         }
                     }
-                    (new MatchedChannelMerge($native, (int) $playlist->id, $channels, $context))->handle();
+                    (new MatchedChannelMerge($native, (int) $playlist->id, $channels, $context, $positions))->handle();
                 });
                 RunProgress::checkCancellation($context);
                 $changes = ['merge_restored' => 0, 'enabled' => 0, 'disabled' => 0];

@@ -144,6 +144,14 @@ network probes while holding locks. Review this adapter when host protected
 merge methods change. The separate native rebuild action keeps normal host
 behaviour.
 
+`PrimaryOrder` limits the decimal sort hint to confirmed peers sharing one
+guide ID and number in a single playlist with hidden backups. Planning uses
+the visible stream, and recovery updates both hints if the native selector
+chooses another winner. The host reads `channels.sort` after native priority
+comparisons. Keep the test that forces a rebuild through `SyncListener` when
+updating the host. Check the column precision, import behaviour and native
+tie-break at the same time.
+
 Stream measurement scheduling happens after the EPG handoff outside the
 merge transaction. Its age threshold defaults to zero. A per-playlist cache
 reservation limits dispatches, and a cursor advances past failed probes.

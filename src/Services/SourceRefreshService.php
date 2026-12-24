@@ -165,6 +165,7 @@ class SourceRefreshService
             'provider_source' => $request->source,
             'region' => $request->region,
             'region_name' => $region['name'] ?? '',
+            'region_fields' => $region,
             'scraper' => $config['scraping_api'],
             'fetched_at' => now()->toIso8601String(),
             'validated_at' => now()->toIso8601String(),

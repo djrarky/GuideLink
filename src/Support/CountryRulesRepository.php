@@ -267,6 +267,7 @@ class CountryRulesRepository
             'canonical_subs' => (array) ($data['canonical_subs'] ?? []),
             'region_abbrevs' => $regionAbbreviations,
             'regional_alternate_categories' => array_values($data['regional_alternate_categories'] ?? []),
+            'regional_services' => $data['regional_services'] ?? [],
             'region_replacements' => $regionReplacements,
             'region_pattern' => $regionReplacements === [] ? null : '/(*UCP)\b(?:'.implode('|', array_map(
                 fn (string $key): string => preg_quote($key, '/'),

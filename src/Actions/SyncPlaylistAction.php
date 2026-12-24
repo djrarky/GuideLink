@@ -6,6 +6,7 @@ use App\Plugins\Support\PluginActionResult;
 use App\Plugins\Support\PluginExecutionContext;
 use AppLocalPlugins\GuideLink\Support\GroupIdentity;
 use AppLocalPlugins\GuideLink\Support\Options;
+use AppLocalPlugins\GuideLink\Support\PrimaryOrder;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
 use AppLocalPlugins\GuideLink\Support\ProfileSettings;
 use AppLocalPlugins\GuideLink\Support\RunCancelled;
@@ -115,7 +116,8 @@ class SyncPlaylistAction extends GuideLinkAction
             $context,
             $quarantineStates,
         );
-        $writePlan = $writePlans->rows($matchRows, $groupsByName, $logoSource, $preservedGroupKeys);
+        $positions = PrimaryOrder::positions($matchRows, $autoMergeConfig);
+        $writePlan = $writePlans->rows($matchRows, $groupsByName, $logoSource, $preservedGroupKeys, $positions);
         // Quarantine follows matching decisions, including unchanged channels;
         // an empty metadata diff does not mean a channel is out of scope.
         $decisions = [...$matchRows, ...$scope['excluded']];
@@ -211,7 +213,7 @@ class SyncPlaylistAction extends GuideLinkAction
 
             // Existing and restored groups already have their final IDs in the preview plan.
             if (isset($groupActionCounts['create'])) {
-                $writePlan = $writePlans->rows($matchRows, $groupResult['groups_by_name'], $logoSource, $preservedGroupKeys);
+                $writePlan = $writePlans->rows($matchRows, $groupResult['groups_by_name'], $logoSource, $preservedGroupKeys, $positions);
             }
 
             $context->checkpoint(82, 'Applying diff-only channel metadata writes.', [
@@ -229,7 +231,7 @@ class SyncPlaylistAction extends GuideLinkAction
                 $writeResult['errors'] = [...$writeResult['errors'], ...$quarantineResult['errors']];
                 $writeResult['aborted'] = $quarantineResult['aborted'];
                 if (! $quarantineResult['aborted'] && $quarantineResult['failed'] === 0) {
-                    $recoveryResult = $this->services->matchedChannelRecovery()->apply($playlist, $matchRows, $writePlan, $context);
+                    $recoveryResult = $this->services->matchedChannelRecovery()->apply($playlist, $matchRows, $writePlan, $context, $positions);
                     $writeResult['channels_failed'] += $recoveryResult['failed'];
                     $writeResult['errors'] = [...$writeResult['errors'], ...$recoveryResult['errors']];
                     $writeResult['aborted'] = $recoveryResult['aborted'];
@@ -273,7 +275,7 @@ class SyncPlaylistAction extends GuideLinkAction
         $summary['writes']['groups_to_disable'] = count($groupDisablePlan);
         $summary['writes']['groups_disabled'] = $groupDisableResult['disabled'] ?? 0;
         if ($context->dryRun) {
-            $recoveryResult = $this->services->matchedChannelRecovery()->apply($playlist, $matchRows, $writePlan, $context);
+            $recoveryResult = $this->services->matchedChannelRecovery()->apply($playlist, $matchRows, $writePlan, $context, $positions);
         }
 
         $epgMappingError = null;

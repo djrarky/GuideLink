@@ -7,6 +7,7 @@ use App\Models\Playlist;
 use AppLocalPlugins\GuideLink\Support\ChannelAttributes;
 use AppLocalPlugins\GuideLink\Support\GroupIdentity;
 use AppLocalPlugins\GuideLink\Support\MatchDecision;
+use AppLocalPlugins\GuideLink\Support\PrimaryOrder;
 
 /**
  * Translate confirmed matches into proposed metadata differences, without writes.
@@ -40,9 +41,10 @@ class WritePlanBuilder
      * @param  list<MatchRow>  $matchRows
      * @param  array<string, Group>  $groupsByName
      * @param  array<string, true>  $preservedGroupKeys
+     * @param  array<int, int>  $positions
      * @return list<WritePlanRow>
      */
-    public function rows(array $matchRows, array $groupsByName, string $logoSource = 'preserve', array $preservedGroupKeys = []): array
+    public function rows(array $matchRows, array $groupsByName, string $logoSource = 'preserve', array $preservedGroupKeys = [], array $positions = []): array
     {
         $rows = [];
 
@@ -78,7 +80,8 @@ class WritePlanBuilder
                 'name' => $desiredName,
                 'stream_id' => $desiredStreamId !== '' ? $desiredStreamId : $current['stream_id'],
                 'channel_number' => $desiredNumber,
-                'sort_order' => $desiredNumber,
+                'sort_order' => isset($positions[$matchRow['channel_id']])
+                    ? PrimaryOrder::sort($desiredNumber, $matchRow['enabled']) : $desiredNumber,
                 'group_id' => $preserveGroup ? $current['group_id'] : $desiredGroup?->id,
                 'group' => $preserveGroup ? $current['group'] : $desiredCategory,
                 // The native map sets EPG preference; only an explicit provider

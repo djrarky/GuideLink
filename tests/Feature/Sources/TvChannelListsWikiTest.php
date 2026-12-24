@@ -40,6 +40,7 @@ class TvChannelListsWikiTest extends PluginFeatureTestCase
         $refresh = new SourceRefreshService(new CountryRulesRepository, $cache);
         $fresh = $refresh->refresh($config, $context);
         $this->assertSame('Granada', $fresh['summary']['source']['region_name']);
+        $this->assertSame('Granada', $cache->readLastGood($config)['metadata']['region_fields']['itv']);
         $this->assertSame([101, 102], array_column($fresh['entries'], 'number'));
         $this->assertTrue($refresh->refresh($config, $context)['summary']['source']['from_cache']);
         Http::assertSentCount(1);

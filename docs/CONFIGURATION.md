@@ -173,6 +173,19 @@ selects BBC One North West. If the source does not identify a unique main feed,
 multiple regional candidates require review. Explicit regional names retain their
 own targets; channel-number ordering never chooses the winner.
 
+The Sky lineup can list ITV1 without an area even when the mapping page
+identifies the local ITV service. GuideLink checks the original provider names
+against that service. For example, an ITV Granada feed confirms the local
+service for region 7. When that feed exists, generic ITV1 streams, including
+those marked 4K, need review. A previous guide ID or edited title cannot
+establish the region. This rule leaves ITV1 +1 and separate regional slots alone.
+
+With **Disable channels without a confirmed match** enabled, these review
+entries are quarantined and removed from backup links. A newly confirmed
+regional name can release a feed on a later sync. Losing the local feed alone
+does not release a hold. Providers with only generic names keep the existing
+lineup fallback. An explicitly conflicting recognised region still needs review.
+
 ## Scheduling
 
 Plugin-wide settings control schedules and native alerts. Playlist behavior lives in
@@ -622,6 +635,17 @@ these native tables and columns when troubleshooting host compatibility.
 | Rebuild backups after a successful scan | `true` | After the checker completes successfully, rerun m3u-editor's backup selection using the updated health results. |
 | Stream-check method | HTTP response check | Use an HTTP response check for a quick availability check, or FFprobe to inspect the media stream. |
 | Stream-check timeout (seconds) | `10` | Maximum time allowed for each stream check. Longer timeouts give slow streams more time to respond and can make a scan take longer. |
+
+With the default preferences, catch-up takes precedence over resolution.
+When eligible streams tie on the configured priorities, GuideLink keeps the
+current primary. A failed check or a higher-ranked alternative can change it.
+
+For one playlist with hidden backups and guide ID merging, Run Sync also
+records this order in the native sort field. For example, a primary and backup
+both retain channel 401, with sort values 401 and 401.0001. Preview may show
+many sort-only changes the first time. Native imports and stream-check rebuilds
+can use this order on ties. If a native job promotes a different feed, the next
+Run Sync updates the order. Automatic sorting or manual edits can overwrite it.
 
 When **Prefer higher resolution** is enabled, GuideLink manages **Probe Live
 streams after sync** on the assigned playlist. Preview Sync reports the proposed

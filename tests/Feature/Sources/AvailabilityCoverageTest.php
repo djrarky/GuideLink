@@ -17,6 +17,26 @@ use Illuminate\Database\Eloquent\Collection;
 
 class AvailabilityCoverageTest extends PluginFeatureTestCase
 {
+    public function test_local_evidence_is_order_independent_and_cannot_come_from_saved_labels(): void
+    {
+        $names = ['ITV1 Granada', 'ITV Granada'];
+        $source = ['number' => 103, 'name' => 'ITV1', 'category' => 'Entertainment', 'aliases' => $names,
+            'regional_names' => $names, 'stream_id' => '103.uk', 'guide_valid' => true];
+        $saved = ['channel' => 103, 'stream_id_custom' => '103.uk', 'title_custom' => 'ITV1', 'name_custom' => 'ITV1'];
+        $local = $this->channel(1, 'ITV Granada HD', false);
+        $other = $this->channel(2, 'ITV1 Yorkshire', true)->forceFill($saved);
+        $generic = $this->channel(3, 'ITV 1 4K', true)->forceFill([...$saved, 'title_custom' => 'ITV Granada']);
+        foreach ([[$generic, $other, $local], [$local, $other, $generic]] as $feeds) {
+            [$rows] = $this->coverage([$source], $feeds);
+            $this->assertSame('1', $rows[0]['matched_channel_ids']);
+            $this->assertSame(2, $rows[0]['review_matches']);
+            $this->assertSame(0, $rows[0]['enabled_matches']);
+        }
+        [$rows] = $this->coverage([$source], [$other, $generic], quarantined: [3 => (object) []]);
+        $this->assertSame(2, $rows[0]['review_matches']);
+        $this->assertSame(0, $rows[0]['enabled_matches']);
+    }
+
     public function test_stored_labels_alone_cannot_count_a_quarantined_stream_as_coverage(): void
     {
         $source = ['number' => 101, 'stream_id' => 'bbc.one', 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => [], 'guide_valid' => true];

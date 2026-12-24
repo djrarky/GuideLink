@@ -7,7 +7,6 @@ use App\Models\Playlist;
 use App\Plugins\Support\PluginExecutionContext;
 use AppLocalPlugins\GuideLink\Support\ChannelAttributes;
 use AppLocalPlugins\GuideLink\Support\MatchDecision;
-use AppLocalPlugins\GuideLink\Support\RunProgress;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
@@ -197,15 +196,10 @@ class AvailabilityAnalyzer
      */
     private function matchesBySourceNumber(array $sourceEntries, Collection $channels, array $thresholds, array $rules, ?PluginExecutionContext $context, array $quarantined): array
     {
-        $sourceIndex = $this->matcher->sourceIndex($sourceEntries, $rules, $thresholds);
         $matches = [];
 
-        foreach ($channels as $position => $channel) {
-            if (RunProgress::shouldHeartbeat($position, $channels->count())) {
-                $context?->heartbeat('Checking source coverage: '.($position + 1).' of '.$channels->count().' channels.');
-                RunProgress::checkCancellation($context);
-            }
-            $result = $this->matcher->match($channel, $sourceIndex, $thresholds, isset($quarantined[$channel->id]));
+        $results = $this->matcher->playlistMatches($channels, $sourceEntries, $thresholds, $rules, $context, $quarantined, coverage: true);
+        foreach ($results as [$channel, $result]) {
             $source = $result['source'];
             if (! is_array($source) || ! isset($source['number'])) {
                 continue;

@@ -22,7 +22,8 @@ use AppLocalPlugins\GuideLink\Support\UhdVariants;
  * @phpstan-type SourceEntry array{
  *     number: int, name: string, category: string, aliases: array<int, string>,
  *     stream_id?: string, guide_valid?: bool, guide_only?: bool, uhd?: bool,
- *     profile_aliases?: array<string, array<int, string>>, withheld_aliases?: list<string>
+ *     profile_aliases?: array<string, array<int, string>>, withheld_aliases?: list<string>,
+ *     regional_names?: list<string>
  * }
  * @phpstan-type PreparedSourceEntry SourceEntry&array{stream_id: string, guide_valid: bool}
  */
@@ -51,12 +52,14 @@ class ParsedSourceLoader
     public function entries(array $payload, PluginExecutionContext $context, array $guideMap, array $guideAliases = [], ?array $sourceSnapshot = null): array
     {
         $sourceMode = strtolower(Options::string($payload, [], 'source_mode', ProfileDefaults::SOURCE_MODE_SCRAPER_CACHE));
+        $regionalNames = [];
         if ($sourceMode === ProfileDefaults::SOURCE_MODE_NATIVE_PLAYLIST) {
             $sourceEntries = $this->nativePlaylistEntries($payload, $context);
             $sourceDetails = ['source_playlist_id' => (int) $payload['source_playlist_id']];
         } elseif ($sourceMode === ProfileDefaults::SOURCE_MODE_SCRAPER_CACHE) {
             $cache = $sourceSnapshot ?? $this->cache->readLastGood($this->cache->config($payload, []));
             $sourceEntries = UhdVariants::align($cache['entries'], $guideMap, $guideAliases);
+            $regionalNames = $this->regionalNames($cache['metadata'], $payload);
             $sourceDetails = ['source_cache_path' => $cache['path']];
             $context->info('Loaded canonical source from last-good scraper cache.', [
                 ...$sourceDetails,
@@ -76,12 +79,14 @@ class ParsedSourceLoader
             $number = $entry['number'];
             $guideValid = isset($guideMap[$number]);
             $missingGuide += $guideValid ? 0 : 1;
+            $names = $guideValid && empty($entry['uhd']) ? ($regionalNames[$entry['name']] ?? []) : [];
 
             $entries[] = [
                 'number' => $number,
                 'name' => $entry['name'],
                 'category' => $entry['category'],
-                'aliases' => array_values($entry['aliases']),
+                'aliases' => [...array_values($entry['aliases']), ...$names],
+                ...($names !== [] ? ['regional_names' => $names] : []),
                 'stream_id' => $guideMap[$number] ?? (string) ($entry['stream_id'] ?? ''),
                 'guide_valid' => $guideValid,
                 ...(! empty($entry['uhd']) ? ['uhd' => true] : []),
@@ -101,6 +106,25 @@ class ParsedSourceLoader
         $entries = $this->withGuideAliases($entries, $guideAliases, $payload, $guideOnlyMap);
 
         return $this->profileAliases->apply($entries, $payload, $context);
+    }
+
+    /** @return array<string, list<string>> */
+    private function regionalNames(array $metadata, array $payload): array
+    {
+        $rules = $this->countryRules->resolve($payload, []);
+        $names = [];
+        foreach ($rules['regional_services'] as $service => $rule) {
+            // Older snapshots only carry the area name. It is a candidate
+            // alias, never proof without an independently labelled local feed.
+            $region = trim((string) (isset($metadata['region_fields'])
+                ? ($metadata['region_fields'][$rule['field']] ?? '')
+                : ($metadata['region_name'] ?? '')));
+            if ($region !== '' && strcasecmp($region, 'Network') !== 0) {
+                $names[$service] = array_map(fn (string $label): string => $label.' '.$region, $rule['labels']);
+            }
+        }
+
+        return $names;
     }
 
     /**

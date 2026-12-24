@@ -42,7 +42,7 @@ use Illuminate\Database\Eloquent\Collection;
  *     tier: int|'', score: int, matched_on: string, source_number: int|'',
  *     source_name: string, source_category: string, source_stream_id: string,
  *     candidate_summary: string, review_reason: string,
- *     alias_sets: array<int, string>, exclusion_reason: ''|'alias_unverified'|'fingerprint_unverified'|'provider_conflict'|'awaiting_provider',
+ *     alias_sets: array<int, string>, exclusion_reason: ''|'alias_unverified'|'fingerprint_unverified'|'provider_conflict'|'awaiting_provider'|'region_unverified',
  *     _native_originals: NativeMetadata, _decision_state: DecisionState
  * }
  */
@@ -102,23 +102,8 @@ class ChannelMatcher
         ?PluginExecutionContext $context = null,
         array $quarantined = [],
     ): array {
-        RunProgress::checkCancellation($context);
-        $sourceIndex = $this->sourceIndex($sourceEntries, $rules, $thresholds);
         $rows = [];
-        $total = $channels->count();
-
-        foreach ($channels->values() as $index => $channel) {
-            if (RunProgress::shouldHeartbeat($index, $total, every: 50)) {
-                $context?->heartbeat('Matching channels: processing '.($index + 1).' of '.$total.' in-scope channel(s).', null, [
-                    'matching' => [
-                        'position' => $index + 1,
-                        'total' => $total,
-                    ],
-                ]);
-                RunProgress::checkCancellation($context);
-            }
-
-            $result = $this->match($channel, $sourceIndex, $thresholds, isset($quarantined[$channel->id]));
+        foreach ($this->playlistMatches($channels, $sourceEntries, $thresholds, $rules, $context, $quarantined) as [$channel, $result]) {
             $source = $result['source'];
 
             $rows[] = [
@@ -141,6 +126,69 @@ class ChannelMatcher
         }
 
         return $rows;
+    }
+
+    /**
+     * Sync and coverage must agree on which feeds can represent a local service.
+     * Delay only generic regional candidates until all their peers have been seen.
+     *
+     * @param  Collection<int, Channel>  $channels
+     * @param  list<SourceEntry>  $sourceEntries
+     * @param  array<int, mixed>  $quarantined
+     * @return \Generator<int, array{Channel, MatchResult}>
+     */
+    public function playlistMatches(
+        Collection $channels,
+        array $sourceEntries,
+        array $thresholds,
+        array $rules,
+        ?PluginExecutionContext $context,
+        array $quarantined,
+        bool $coverage = false,
+    ): \Generator {
+        RunProgress::checkCancellation($context);
+        $index = $this->sourceIndex($sourceEntries, $rules, $thresholds);
+        $total = $channels->count();
+        $local = $pending = [];
+        foreach ($channels->values() as $i => $channel) {
+            if (RunProgress::shouldHeartbeat($i, $total, every: $coverage ? 25 : 50)) {
+                $message = $coverage ? 'Checking source coverage: ' : 'Matching channels: processing ';
+                $context?->heartbeat($message.($i + 1).' of '.$total.' in-scope channel(s).', null, [
+                    'matching' => ['position' => $i + 1, 'total' => $total],
+                ]);
+                RunProgress::checkCancellation($context);
+            }
+            $result = $this->match($channel, $index, $thresholds, isset($quarantined[$channel->id]));
+            $source = $result['source'];
+            if (empty($source['regional_names']) || ! MatchDecision::isConfirmed($result['decision'])) {
+                yield [$channel, $result];
+
+                continue;
+            }
+            $keys = $this->providerKeys($channel, $index);
+            $names = array_map(fn (string $name): string => $this->countryRules->lookupKey($name, $rules), $source['regional_names']);
+            $unverified = array_filter($keys, fn (string $key): bool => ! in_array(CountryRulesRepository::compactKey($key), $names, true));
+            if ($keys !== [] && $unverified === [] && $this->providerPosition($channel, $keys, $index) === $source['number']) {
+                $local[$source['number']] = true;
+                yield [$channel, $result];
+
+                continue;
+            }
+            $otherRegion = array_filter($unverified, fn (string $key): bool => $this->withoutRegion($key, $index['region_pattern']) !== null);
+            $pending[] = [$channel, $result, $otherRegion !== []];
+        }
+
+        foreach ($pending as [$channel, $result, $otherRegion]) {
+            $source = $result['source'];
+            // A generic-only provider keeps the existing lineup fallback.
+            // Losing a local feed cannot itself release an existing hold.
+            if ($otherRegion || isset($local[$source['number']]) || isset($quarantined[$channel->id])) {
+                $result['decision'] = 'needs_review';
+                $result['exclusion_reason'] = 'region_unverified';
+                $result['review_reason'] = 'Original provider labels do not confirm '.$source['regional_names'][0].'.';
+            }
+            yield [$channel, $result];
+        }
     }
 
     /**

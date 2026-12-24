@@ -5,6 +5,7 @@ namespace AppLocalPlugins\GuideLink\Services;
 use App\Jobs\MergeChannels;
 use App\Models\Channel;
 use App\Plugins\Support\PluginExecutionContext;
+use AppLocalPlugins\GuideLink\Support\PrimaryOrder;
 use AppLocalPlugins\GuideLink\Support\RunProgress;
 use Illuminate\Support\Collection;
 
@@ -20,12 +21,16 @@ class MatchedChannelMerge extends MergeChannels
     /** @var array<string, true> */
     private array $matchedKeys = [];
 
-    /** @param Collection<int, Channel> $matchedChannels */
+    /**
+     * @param  Collection<int, Channel>  $matchedChannels
+     * @param  array<int, int>  $positions
+     */
     public function __construct(
         MergeChannels $native,
         private readonly int $managedPlaylistId,
         Collection $matchedChannels,
         private readonly PluginExecutionContext $context,
+        private readonly array $positions = [],
     ) {
         parent::__construct(
             user: $native->user,
@@ -90,7 +95,13 @@ class MatchedChannelMerge extends MergeChannels
             // Explicitly preserved and unmatched target channels are not owned
             // by this recovery pass, even when quarantine is turned off.
             $group = $group->filter(fn (Channel $channel): bool => (int) $channel->playlist_id !== $this->managedPlaylistId || isset($this->matchedIds[$channel->id]))
-                ->sortBy('id')->values(); // Stable tie-break when native scores and sort values are equal.
+                // A new import may also be enabled. Keep an established master
+                // first on exact native ties, then use ID for a fresh group.
+                ->sortBy(fn (Channel $channel): array => [
+                    ! ($channel->enabled && isset($this->existingFailoverMasterIds[$channel->id])),
+                    ! $channel->enabled,
+                    $channel->id,
+                ])->values();
             // Native merge skips singletons; a confirmed standalone channel must
             // also recover without requiring an old failover relationship.
             if ($group->count() === 1) {
@@ -113,10 +124,22 @@ class MatchedChannelMerge extends MergeChannels
     {
         $master = parent::selectMasterChannel($group, $playlistPriority);
         foreach ($group as $channel) {
+            $changes = [];
+            // A better feed or a failed health check can change the winner.
+            // Move the native tie-break with it, in the same transaction.
+            if (isset($this->positions[$channel->id])) {
+                $sort = PrimaryOrder::sort($this->positions[$channel->id], $channel->id === $master?->id);
+                if ((float) $channel->sort !== (float) $sort) {
+                    $changes['sort'] = $sort;
+                }
+            }
             if (isset($this->matchedIds[$channel->id]) && $channel->enabled
                 && ($channel->last_scrubber_live === false
                     || ($this->deactivateFailoverChannels && $channel->id !== $master?->id))) {
-                $channel->update(['enabled' => false]);
+                $changes['enabled'] = false;
+            }
+            if ($changes !== []) {
+                $channel->update($changes);
             }
         }
 
