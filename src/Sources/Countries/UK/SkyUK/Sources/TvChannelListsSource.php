@@ -4,6 +4,7 @@ namespace AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Sources;
 
 use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\AbstractChannelSource;
 use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\RegionParser;
+use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\TvChannelListsChanges;
 use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\TvChannelListsWiki;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
 use AppLocalPlugins\GuideLink\Support\UhdVariants;
@@ -37,6 +38,8 @@ class TvChannelListsSource extends AbstractChannelSource
 
     private readonly RegionParser $mapping;
 
+    private readonly TvChannelListsChanges $changes;
+
     /** @var array<int, array{section: string, category: string, table: DOMElement}> */
     private readonly array $sections;
 
@@ -50,6 +53,7 @@ class TvChannelListsSource extends AbstractChannelSource
         parent::__construct($countryRules, $body);
         $articles = TvChannelListsWiki::read($body);
         $this->mapping = new RegionParser($articles['regions'], $this->html);
+        $this->changes = new TvChannelListsChanges($articles['changes'], $this->html, $countryRules);
         $document = $this->html->document($articles['channels']);
         $this->sections = $this->sectionTables($document, ['h2', 'h3', 'h4'], self::SECTION_CATEGORIES);
         if ($this->sections === []) {
@@ -101,7 +105,9 @@ class TvChannelListsSource extends AbstractChannelSource
             $parsed = [...$parsed, ...$this->standardRows($grid, $headers, $nameColumn, $ireland, $tokens, $category, $rules)];
         }
 
-        return $this->postProcessor->finish($parsed, $regionalRenames, $regionalAliases);
+        $entries = $this->postProcessor->finish($parsed, $regionalRenames, $regionalAliases);
+
+        return $this->changes->apply($entries, $this->regions, $ireland ? ['Ire', 'Ireland'] : $tokens, $rules);
     }
 
     /**
@@ -150,6 +156,9 @@ class TvChannelListsSource extends AbstractChannelSource
                 throw new RuntimeException('TV Channel Lists has an invalid numbered channel name.');
             }
             $entry = $this->entry((int) $number[1], $name, $category, $alias !== '' ? [$alias] : []);
+            if ($nameCell->hasAttribute('data-sort-alias')) {
+                $entry['_sort_alias'] = $nameCell->getAttribute('data-sort-alias');
+            }
             $entry['_uhd'] = $nameCell->hasAttribute('data-uhd') || UhdVariants::isUhd($this->html->text($nameCell));
             $rows[] = $entry;
         }

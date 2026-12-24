@@ -26,6 +26,19 @@
             }
           }
         ]
+      },
+      {
+        "title": "Template:SkyEPGChanges",
+        "revisions": [
+          {
+            "slots": {
+              "main": {
+                "contentmodel": "wikitext",
+                "content": "<onlyinclude>\n===Upcoming channel changes===\n{| class=\"wikitable\"\n!rowspan=\"2\"|Date\n!colspan=\"2\"|Affects\n!rowspan=\"2\"|Current EPG number\n!rowspan=\"2\"|Current channel name\n!rowspan=\"2\"|Type of change\n!rowspan=\"2\"|New EPG number\n!rowspan=\"2\"|New channel name\n|-\n!Region\n!Devices\n|-\n|??/??/??||||||999||Example||Temporary rename||||Example special\n|}\n</onlyinclude>"
+              }
+            }
+          }
+        ]
       }
     ]
   }

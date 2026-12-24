@@ -21,7 +21,33 @@
             "slots": {
               "main": {
                 "contentmodel": "wikitext",
-                "content": "== Channels on electronic programme guide ==\n===Entertainment & Documentaries===\n{|class=\"wikitable sortable\"\n! colspan=\"3\"|EPG\n! rowspan=\"2\"|Logo\n! rowspan=\"2\"|Channel name\n|-\n!UK\n!Region\n!Ire\n|-\n|168\n|CI\n|rowspan=\"2\"|169\n|rowspan=\"2\"|\n|rowspan=\"2\"|Nature Test {{Res|HD}}\n|-\n|169\n|UK excl CI\n|-\n|829\n|\n|\n|\n|Nature Test {{Res|SD}}\n|-\n|199\n|\n|\n|\n|Local Test {{Res|+1}}\n|}\n===Movies===\n{|class=\"wikitable sortable\"\n!UK\n!Logo\n!Channel name\n|-\n|330\n|{{sort|Movie Test|{{MovieLogo}}}}\n|{{MovieTitle}}<br><small>(Old Movie)</small>{{Res|SD}}\n|-\n|331\n|\n|Movie Test<br><small>(Old Movie)</small>{{Res|+1}}\n|}\n===Regional & Interactive===\n{|class=\"wikitable sortable\"\n!UK\n!Excl.\n!Channel name\n|-\n|987\n|excl. Wales, Scot\n|Local Test {{Res|+1}} <small>(West)</small>\n|}\n===Other===\n{|class=\"wikitable sortable\"\n!UK\n!Logo\n!Channel name\n|-\n|996\n|\n|Access Test 🔊\n|}"
+                "content": "== Channels on electronic programme guide ==\n===Entertainment & Documentaries===\n{|class=\"wikitable sortable\"\n! colspan=\"3\"|EPG\n! rowspan=\"2\"|Logo\n! rowspan=\"2\"|Channel name\n|-\n!UK\n!Region\n!Ire\n|-\n|168\n|CI\n|rowspan=\"2\"|169\n|rowspan=\"2\"|\n|rowspan=\"2\"|Nature Test {{Res|HD}}\n|-\n|169\n|UK excl CI\n|-\n|829\n|\n|\n|\n|Nature Test {{Res|SD}}\n|-\n|199\n|\n|\n|\n|Local Test {{Res|+1}}\n|}\n===Movies===\n{|class=\"wikitable sortable\"\n!UK\n!Logo\n!Channel name\n|-\n|330\n|{{sort|Movie Test|{{MovieLogo}}}}\n|{{CinFamily}}{{Res|SD}}\n|-\n|331\n|\n|Movie Test<br><small>(Old Movie)</small>{{Res|+1}}\n|}\n===Regional & Interactive===\n{|class=\"wikitable sortable\"\n!UK\n!Excl.\n!Channel name\n|-\n|987\n|excl. Wales, Scot\n|Local Test {{Res|+1}} <small>(West)</small>\n|}\n===Other===\n{|class=\"wikitable sortable\"\n!UK\n!Logo\n!Channel name\n|-\n|996\n|\n|Access Test 🔊\n|}"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "title": "Template:SkyEPGChanges",
+        "revisions": [
+          {
+            "slots": {
+              "main": {
+                "contentmodel": "wikitext",
+                "content": "<onlyinclude>\n===Upcoming channel changes===\n{| class=\"wikitable\"\n!rowspan=\"2\"|Date\n!colspan=\"2\"|Affects\n!rowspan=\"2\"|Current EPG number\n!rowspan=\"2\"|Current channel name\n!rowspan=\"2\"|Type of change\n!rowspan=\"2\"|New EPG number\n!rowspan=\"2\"|New channel name\n|-\n!Region\n!Devices\n|-\n|??/??/??||||||999||Example||Temporary rename||||Example special\n|}\n</onlyinclude>"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "title": "Template:CinFamily",
+        "revisions": [
+          {
+            "slots": {
+              "main": {
+                "contentmodel": "wikitext",
+                "content": "<onlyinclude>\nMovie Test <sup>[[Template:CinFamily|e]]</sup>\n<br><small>''(Old Movie)''</small>\n</onlyinclude>"
               }
             }
           }

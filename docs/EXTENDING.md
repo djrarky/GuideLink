@@ -535,11 +535,23 @@ The validator and feature tests assert that:
 
 ### TV Channel Lists and Sky Q variants
 
-`TvChannelListsWiki` selects the Sky Q and regional revisions by title.
-Its table reader accepts the wikitext used by those articles, resolves channel
-templates from local sort labels and emits only the table structure the shared
-readers need. Keep tests for region rowspans, UK restrictions, the Irish EPG
-column and changes in badge markup together with the synthetic JSON fixtures.
+`TvChannelListsWiki` requests both articles, the name templates and
+`Template:SkyEPGChanges` in one revisions query. `NAME_TEMPLATES` lists the
+template identifiers needed in advance for that single call. The channel
+table supplies their slot assignments. When TVCL introduces a name template,
+add its identifier and a synthetic fixture. Missing referenced templates
+fail the refresh so a sorting label cannot silently replace a live name.
+MediaWiki returns redirected revisions under their destination titles.
+
+Only the template's `<onlyinclude>` content contributes a name. Remove the
+superscript edit link and keep the parenthesised permanent name as an alias.
+Preserve +1 on both spellings. After regional selection and deduplication,
+`TvChannelListsChanges` considers the first applicable transition per slot,
+ignoring other platforms and markets. A dated reversion to an unchanged
+template can supply the current brand when its template lags. Keep earlier
+sort labels and announced names as matching hints only where unambiguous.
+Test real table shapes with synthetic data, including rowspans, redirects,
+unconfirmed dates, platform restrictions and conflicting names.
 
 The Sky Q source passes the original UHD badge to `ChannelPostProcessor` as
 `_uhd`. Only a distinct numbered companion gets the cached `uhd` flag.

@@ -312,12 +312,22 @@ Lists when read. The old cache stays separate. After upgrading, run **Refresh
 Source Cache** and **Preview Sync** before applying changes. If the initial
 download fails and no TV Channel Lists snapshot exists, sync stops.
 
-TV Channel Lists downloads its Sky Q lineup and region mapping together in one
-MediaWiki revisions request. Both articles must be present. A fresh cache
-requires no request. On a download or parsing failure, GuideLink waits for the
-next refresh without retrying, rendering a webpage or fetching templates.
-Some temporary channel brands appear under their usual names in the listing.
-GuideLink also checks names supplied by the selected EPG.
+GuideLink requests the Sky Q lineup, regional mapping, channel name templates
+and SkyEPGChanges together in one MediaWiki query. A fresh cache requires no
+request. A failed download or invalid response leaves the last validated
+lineup in place. There are no retries or separate template downloads.
+
+The channel template supplies the current display name. For example, during
+a Darts rebrand, Sky Sports Darts appears in the playlist and Sky Sports F1
+remains a matching alias. If a template still shows the regular name and the
+first applicable change is a dated return to that name, GuideLink can use the
+change table's current name until the return date in London. A future name can
+aid matching without becoming the display name early. Sky's short EPG labels
+continue to help identify streams.
+
+Existing parsed caches keep their names until the next successful source
+refresh. **Preview Sync** shows the proposed name and title updates.
+**Run Sync** applies them to confirmed streams, including backups.
 
 For JSON, Scrape.do uses a basic request with residential proxies and browser
 rendering disabled. HTML sources retain their existing fetch settings. The run

@@ -20,7 +20,12 @@ class ChannelNameExtractor
         $name = preg_replace('/\s+/u', ' ', $name) ?? $name;
         $name = trim($name, " \t\n\r\0\x0B.,:;");
 
-        return [$name, $this->parentheticalName($cell)];
+        $alias = $this->parentheticalName($cell);
+        if ($alias !== '' && preg_match('/\+\s*1$/', $name) && ! preg_match('/\+\s*1$/', $alias)) {
+            $alias .= ' +1';
+        }
+
+        return [$name, $alias];
     }
 
     private function parentheticalName(DOMElement $cell): string

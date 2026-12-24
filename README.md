@@ -6,7 +6,7 @@ and keeps their names, numbers, and groups aligned with provider listings.
 ## What It Does
 
 - Reuse matching profiles and channel aliases across playlists.
-- Fetch Sky Q channels and region mappings from TV Channel Lists in one request and keep the last validated lineup if a refresh fails.
+- Fetch Sky Q channels, regional mappings and seasonal names from TV Channel Lists in one request and keep the last validated lineup if a refresh fails.
 - Report failures, cache fallback and recovery through m3u-editor's native notifications and alert channels, with persistent duplicate suppression.
 - Preview matches and channel changes before applying them.
 - [Track Sky service changes](docs/CONFIGURATION.md#sky-service-observations) and see how existing matches handled each rename or move.
