@@ -29,12 +29,28 @@
     ],
     "canonical_subs": [
         {
-            "pattern": "^SKYSP\\s*(DARTS|F1)$",
+            "pattern": "^SKYSP\\s*(DARTS|F1|NFL)$",
             "replace": "SKY SPORTS \\1"
         },
         {
             "pattern": "^SKYSP\\s*(?:ME|MAINEV)$",
             "replace": "SKY SPORTS MAIN EVENT"
+        },
+        {
+            "pattern": "^SKY\\s*ANIMATION$",
+            "replace": "SKY CINEMA ANIMATION"
+        },
+        {
+            "pattern": "^FAVOURITES$",
+            "replace": "SKY CINEMA FAVOURITES"
+        },
+        {
+            "pattern": "^(GREAT|NOW) XMAS(?= \\+1$|$)",
+            "replace": "\\1 CHRISTMAS"
+        },
+        {
+            "pattern": "^CRIME\\s*\\+\\s*INV(?:ESTIGATION)?(?= \\+1$|$)",
+            "replace": "CRIME INVESTIGATION"
         },
         {
             "pattern": "\\bJR\\b",

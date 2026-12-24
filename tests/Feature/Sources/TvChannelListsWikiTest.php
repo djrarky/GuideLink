@@ -112,6 +112,32 @@ class TvChannelListsWikiTest extends PluginFeatureTestCase
         }
     }
 
+    public function test_timeshift_badges_respect_the_published_service_name(): void
+    {
+        $pages = $this->pages();
+        $pages[1]['revisions'][0]['slots']['main']['content'] .= <<<'WIKI'
+
+        === Shopping ===
+        {|class="wikitable"
+        !UK
+        !Logo
+        !Channel name
+        |-
+        |672
+        |{{sort|High Street TV 3|[[File:Example.svg]]}}
+        |High Street TV 3 {{Res|+1}}
+        |-
+        |673
+        |{{sort|Example+1|[[File:Example.svg]]}}
+        |Example {{Res|+1}}
+        |}
+        WIKI;
+        $registry = new SourceRegistry(new CountryRulesRepository, fn (): string => json_encode(['query' => ['pages' => $pages]], JSON_THROW_ON_ERROR));
+        $names = array_column($registry->source('sky', 'tvchannellists')->channelsForRegion(7), 'name', 'number');
+        $this->assertSame('High Street TV 3', $names[672]);
+        $this->assertSame('Example +1', $names[673]);
+    }
+
     public function test_irish_column_is_independent_of_uk_restrictions_and_regional_alternates(): void
     {
         $pages = $this->pages();

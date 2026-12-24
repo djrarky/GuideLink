@@ -148,7 +148,10 @@ final class TvChannelListsWiki
         if (preg_match('/\{\{Res\|(?:UHD|UHDR|4K)\}\}/i', $value)) {
             $attributes .= ' data-uhd="1"';
         }
-        if (str_contains($value, '{{Res|+1}}') && ! preg_match('/\+1\s*\{\{/', $value)) {
+        // A delayed feed can have a distinct brand (e.g. High Street TV 3).
+        // When available the sort label tells us whether +1 is part of the name.
+        if (str_contains($value, '{{Res|+1}}') && ! preg_match('/\+1\s*\{\{/', $value)
+            && ($sortName === '' || preg_match('/\+\s*1$/', $sortName))) {
             $value = str_replace('{{Res|+1}}', ' +1', $value);
         }
         $value = preg_replace('/\{\{[^{}]+\}\}/', '', $value);

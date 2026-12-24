@@ -11,6 +11,39 @@ use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 
 class MatchingSafetyTest extends PluginFeatureTestCase
 {
+    public function test_previous_sky_titles_match_the_same_service_when_confirmed_by_guide_labels(): void
+    {
+        $countries = new CountryRulesRepository;
+        $matcher = new ChannelMatcher($countries);
+        $rules = $countries->resolve(['country' => 'uk'], []);
+        $cases = [
+            139 => ['Crime+Investigation', 'Crime + Investigation', 'Crime+Inv HD'],
+            303 => ['Sky Cinema Animation', 'Sky Cinema Hits', 'SkyAnimationHD'],
+            307 => ['Sky Cinema Favourites', 'Sky Cinema Greats', 'Favourites HD'],
+            323 => ['Great! Christmas +1', 'Great! Romance+1', 'Great! Xmas+1'],
+            354 => ['NOW Christmas', 'Clubland', 'NOW XMAS'],
+            412 => ['Sky Sports NFL', 'Sky Sports Action', 'SkySp NFL HD'],
+        ];
+        $entries = [];
+        foreach ($cases as $number => [$previous, $current, $guide]) {
+            $entries[] = ['number' => $number, 'name' => $current, 'stream_id' => $number.'.uk',
+                'category' => 'Entertainment', 'aliases' => [$guide], 'guide_valid' => true];
+        }
+        $index = $matcher->sourceIndex($entries, $rules);
+        foreach ($cases as $number => [$previous, $current]) {
+            $channel = (new Channel)->forceFill(['title_custom' => $previous, 'name_custom' => $previous,
+                'channel' => $number, 'stream_id_custom' => $number.'.uk']);
+            $result = $matcher->match($channel, $index, $matcher->thresholds([], []));
+            $this->assertSame('fingerprint', $result['decision'], $previous);
+            $this->assertSame($current, $result['source']['name']);
+        }
+
+        foreach ([323 => 'Great! Christmas', 139 => 'Crime + Investigation +1', 307 => 'Sky Cinema Animation'] as $number => $wrong) {
+            $channel = (new Channel)->forceFill(['title_custom' => $wrong, 'channel' => $number, 'stream_id_custom' => $number.'.uk']);
+            $this->assertSame('needs_review', $matcher->match($channel, $index, $matcher->thresholds([], []))['decision'], $wrong);
+        }
+    }
+
     public function test_provider_prefixes_use_normal_name_and_fingerprint_matching(): void
     {
         foreach (['US: Discovery Channel', 'CA: Discovery Channel', 'UK: Discovery Channel'] as $title) {
