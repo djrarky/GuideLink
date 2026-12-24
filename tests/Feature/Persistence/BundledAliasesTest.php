@@ -42,7 +42,8 @@ class BundledAliasesTest extends PluginFeatureTestCase
         $sets = DB::table(ProfileAliasResolver::SETS)->get()->toArray();
         $result = $this->runGuideLinkAction('preview_alias_set', ['alias_set_id' => $set], $context);
         $this->assertTrue($result->success, $result->summary);
-        $this->assertSame(['guide_entries' => 33, 'alternative_names' => 57], $result->data['totals']);
+        $this->assertSame(['guide_entries' => 32, 'alternative_names' => 56], $result->data['totals']);
+        $this->assertNotContains('615.uk', array_column($result->data['entries'], 'guide_id'));
         $this->assertSame('Read-only bundled defaults', $result->data['source']);
         $this->assertSame('sky-uk', $result->data['bundle_id']);
         $this->assertSame(['Utsav Plus'], array_column($result->data['entries'], 'alternative_names', 'guide_id')['705.uk']);

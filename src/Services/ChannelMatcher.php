@@ -35,14 +35,14 @@ use Illuminate\Database\Eloquent\Collection;
  *     decision: 'fingerprint'|'auto_apply'|'needs_review'|'unmatched',
  *     tier: int|null, score: int, matched_on: string|null, source: SourceEntry|null,
  *     candidates: list<MatchCandidate>, review_reason: string,
- *     profile_alias_key?: string, alias_sets?: array<int, string>
+ *     profile_alias_key?: string, alias_sets?: array<int, string>, exclusion_reason?: string
  * }
  * @phpstan-type MatchRow ChannelReportRow&array{
  *     decision: 'fingerprint'|'auto_apply'|'needs_review'|'unmatched',
  *     tier: int|'', score: int, matched_on: string, source_number: int|'',
  *     source_name: string, source_category: string, source_stream_id: string,
  *     candidate_summary: string, review_reason: string,
- *     alias_sets: array<int, string>, exclusion_reason: ''|'alias_unverified',
+ *     alias_sets: array<int, string>, exclusion_reason: ''|'alias_unverified'|'fingerprint_unverified',
  *     _native_originals: NativeMetadata, _decision_state: DecisionState
  * }
  */
@@ -287,7 +287,7 @@ class ChannelMatcher
             }
         }
         $result ??= $this->matchName($channel, $sourceIndex, $thresholds, $names);
-        if (! MatchDecision::isConfirmed($result['decision']) && $sourceIndex['guide_only'] !== null) {
+        if (! MatchDecision::isConfirmed($result['decision']) && ! MatchDecision::isPreserved($result) && $sourceIndex['guide_only'] !== null) {
             // A guide-only fallback needs an exact or structured name match.
             // Skip fuzzy work because it cannot introduce a service outside the lineup.
             $guide = $this->matchName($channel, $sourceIndex['guide_only'], $thresholds, $names, allowFuzzy: false);
@@ -352,13 +352,7 @@ class ChannelMatcher
             && isset($sourceIndex['by_stream_id'][$streamId])
             && (int) $sourceIndex['by_stream_id'][$streamId]['number'] === $channelNumber
         ) {
-            $source = $sourceIndex['by_stream_id'][$streamId];
-            $reason = $this->fingerprintReviewReason($keys, $source, $sourceIndex, $thresholds, (string) ($channel->stream_id ?: $streamId));
-            if ($reason !== '' && ($replacement = $this->rematchStoredFingerprint($channel, $keys, $sourceIndex, $thresholds))) {
-                return $replacement;
-            }
-
-            return $this->matched($reason === '' ? 'fingerprint' : 'needs_review', 1, $streamId, $source, 100, [], $reason);
+            return $this->matchFingerprint($channel, $keys, $sourceIndex, $thresholds, $streamId);
         }
 
         foreach ([['by_name', 'name', 2], ['by_profile_alias', 'profile_alias', 3], ['by_alias', 'alias', 3]] as [$bucket, $label, $tier]) {
@@ -428,6 +422,148 @@ class ChannelMatcher
                 : $this->unmatched());
     }
 
+    /**
+     * Keep the provider inputs separate from the labels written by a previous
+     * sync. Correcting a label at this position and moving to a different
+     * service require different evidence.
+     *
+     * @return MatchResult
+     */
+    private function matchFingerprint(Channel $channel, array $keys, array $index, array $thresholds, string $streamId): array
+    {
+        $source = $index['by_stream_id'][$streamId];
+        $reason = $this->fingerprintReviewReason($keys, $source, $index, $thresholds, (string) ($channel->stream_id ?: $streamId));
+        $stored = $channel->stream_id_custom !== null && ($channel->title_custom !== null || $channel->name_custom !== null);
+        $providerKeys = [];
+        if ($stored || $reason !== '') {
+            foreach (array_unique([$channel->title, $channel->name]) as $name) {
+                if (trim((string) $name) !== '') {
+                    $providerKeys[] = $this->countryRules->normalize($name, $index['rules']);
+                }
+            }
+            $providerKeys = array_values(array_unique($providerKeys));
+        }
+
+        if ($reason !== '' && ($replacement = $this->rematchStoredFingerprint($channel, $keys, $providerKeys, $index, $thresholds))) {
+            return $replacement;
+        }
+
+        if ($stored) {
+            $conflict = $this->providerConflict($channel, $providerKeys, $source, $index);
+            if ($conflict !== '') {
+                $reason = $conflict;
+            } elseif ($reason !== '' && $this->canRefreshLabel($channel, $keys, $providerKeys, $source, $index)) {
+                return $this->matched('fingerprint', 1, 'provider_name:'.$streamId, $source);
+            }
+        }
+
+        $result = $this->matched($reason === '' ? 'fingerprint' : 'needs_review', 1, $streamId, $source, 100, [], $reason);
+        if ($stored && $result['decision'] === 'needs_review') {
+            $result['exclusion_reason'] = 'fingerprint_unverified';
+        }
+
+        return $result;
+    }
+
+    /** A custom label must not conceal a provider feed that now identifies a different service. */
+    private function providerConflict(Channel $channel, array $providerKeys, array $source, array $index): string
+    {
+        $number = (int) $source['number'];
+        $providerId = (string) $channel->stream_id;
+        $providerSource = $index['by_stream_id'][$providerId] ?? $index['guide_only']['by_stream_id'][$providerId] ?? null;
+        if ($providerSource && (int) $providerSource['number'] !== $number) {
+            return 'Provider stream ID identifies another guide position.';
+        }
+
+        $canonical = $index['norm_by_number'][$number];
+        [$numbers, $shifts] = $this->identityMarkers($canonical);
+        foreach ($providerKeys as $key) {
+            $hits = $this->exactHits($key, $index);
+            if ($index['guide_only'] !== null) {
+                $hits += $this->exactHits($key, $index['guide_only']);
+            }
+            [$providerNumbers, $providerShifts] = $this->identityMarkers($key);
+            $differentNumber = $hits === [] && $providerNumbers !== [] && $numbers !== $providerNumbers
+                && ! $this->samePrimaryService($key, $canonical, $providerId, $index['rules']);
+            if ($shifts !== $providerShifts || $differentNumber) {
+                return 'Provider name conflicts with the numbered service or timeshift at this position.';
+            }
+            if ($hits === [] || (count($hits) === 1 && isset($hits[$number]))) {
+                continue;
+            }
+            // A shortened title can itself be another channel's name. Keep
+            // the fuller name only when the original provider ID confirms it.
+            if (count($hits) === 1 && str_starts_with($canonical, $key.' ')
+                && $providerNumbers === $numbers
+                && $this->providerIdentifierKey($providerId, $index['rules']) === CountryRulesRepository::compactKey($canonical)) {
+                continue;
+            }
+
+            return 'Provider name conflicts with the stored guide position. Check the original stream before reassigning it.';
+        }
+
+        return '';
+    }
+
+    /** Only repair the paired labels at an unchanged, uniquely corroborated guide position. */
+    private function canRefreshLabel(Channel $channel, array $keys, array $providerKeys, array $source, array $index): bool
+    {
+        $number = (int) $source['number'];
+        if (! $channel->title_custom || $channel->title_custom !== $channel->name_custom
+            || count($keys) !== 1 || $providerKeys === [] || ! ($source['guide_valid'] ?? true)
+            || isset($index['withheld_stream_ids'][$source['stream_id']])
+            || $this->exactHits($keys[0], $index) !== []
+            || ($index['guide_only'] !== null && $this->exactHits($keys[0], $index['guide_only']) !== [])) {
+            return false;
+        }
+        // Matching custom fields alone cannot establish who set them. Leave
+        // completely unrelated labels for review, even with an exact feed name.
+        $canonical = $index['norm_by_number'][$number];
+        $shared = array_intersect($this->tokens($keys[0]), $this->tokens($canonical));
+        if (! preg_grep('/\p{L}/u', $shared)) {
+            return false;
+        }
+        $markers = $this->identityMarkers($canonical);
+        foreach ([$keys[0], ...$providerKeys] as $key) {
+            if ($this->identityMarkers($key) !== $markers || isset($index['withheld_aliases'][CountryRulesRepository::compactKey($key)])) {
+                return false;
+            }
+        }
+        foreach ($providerKeys as $key) {
+            if (array_keys($this->exactHits($key, $index)) !== [$number]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Allow an optional service "1" only when both base names and the provider ID agree. */
+    private function samePrimaryService(string $query, string $source, string $streamId, array $rules): bool
+    {
+        [$left] = $this->identityMarkers($query);
+        [$right] = $this->identityMarkers($source);
+        if (! (($left === ['1'] && $right === []) || ($right === ['1'] && $left === []))) {
+            return false;
+        }
+        $bare = fn (string $name): string => CountryRulesRepository::compactKey((string) preg_replace('/(?<![0-9+])1\b/', '', $name));
+
+        return $bare($query) === $bare($source) && $this->providerIdentifierKey($streamId, $rules) === $bare($query);
+    }
+
+    private function providerIdentifierKey(string $streamId, array $rules): string
+    {
+        $identifier = preg_replace('/\.[a-z]{2,3}$/i', '', $streamId) ?? $streamId;
+        $identifier = preg_replace('/([A-Z]+)([A-Z][a-z])|([a-z])([A-Z])/', '$1$3 $2$4', $identifier) ?? $identifier;
+
+        return $this->countryRules->lookupKey($identifier, $rules);
+    }
+
+    private function exactHits(string $key, array $index): array
+    {
+        return $this->lookup([$key], $index, 'by_compact') + $this->lookup([$key], $index, 'by_profile_compact');
+    }
+
     /** A remembered ID/number cannot override contradictory identity evidence. */
     private function fingerprintReviewReason(array $keys, array $source, array $index, array $thresholds, string $streamId): string
     {
@@ -438,7 +574,7 @@ class ChannelMatcher
             if ($shift !== $sourceShift) {
                 return 'Fingerprint conflicts with the channel timeshift identity.';
             }
-            $hits = $this->lookup([$key], $index, 'by_compact') + $this->lookup([$key], $index, 'by_profile_compact');
+            $hits = $this->exactHits($key, $index);
             foreach ($hits as $number => $hit) {
                 if ((int) $number !== (int) $source['number']) {
                     return 'Fingerprint conflicts with a name identifying another source channel.';
@@ -462,15 +598,11 @@ class ChannelMatcher
      *
      * @return MatchResult|null
      */
-    private function rematchStoredFingerprint(Channel $channel, array $keys, array $index, array $thresholds): ?array
+    private function rematchStoredFingerprint(Channel $channel, array $keys, array $providerKeys, array $index, array $thresholds): ?array
     {
         if (! $channel->stream_id_custom || $channel->stream_id_custom === $channel->stream_id) {
             return null;
         }
-        $providerKeys = array_values(array_filter(array_map(
-            fn (?string $name): string => $this->countryRules->normalize($name ?? '', $index['rules']),
-            [$channel->title, $channel->name],
-        )));
         if ($providerKeys === []) {
             return null;
         }
@@ -478,7 +610,7 @@ class ChannelMatcher
         $keys = array_values(array_unique([...$keys, ...$providerKeys]));
         $hits = [];
         foreach ($keys as $key) {
-            $nameHits = $this->lookup([$key], $index, 'by_compact') + $this->lookup([$key], $index, 'by_profile_compact');
+            $nameHits = $this->exactHits($key, $index);
             if (count($nameHits) !== 1) {
                 return null;
             }
@@ -1025,18 +1157,8 @@ class ChannelMatcher
         if ($queryPlus !== $sourcePlus) {
             return 'Plus or timeshift suffix differs from the source channel.';
         }
-        if ($queryNumbers !== $sourceNumbers) {
-            // Some providers retain or omit a primary-service "1". Accept
-            // only when the rest of both names AND the provider ID agree.
-            $bare = fn (string $name): string => CountryRulesRepository::compactKey((string) preg_replace('/(?<![0-9+])1\b/', '', $name));
-            $identifier = preg_replace('/\.[a-z]{2,3}$/i', '', $streamId) ?? $streamId;
-            $identifier = preg_replace('/([A-Z]+)([A-Z][a-z])|([a-z])([A-Z])/', '$1$3 $2$4', $identifier) ?? $identifier;
-            $identifier = $this->countryRules->normalize($identifier, $sourceIndex['rules']);
-            if (! (($queryNumbers === ['1'] && $sourceNumbers === []) || ($sourceNumbers === ['1'] && $queryNumbers === []))
-                || $bare($query) !== $bare($sourceNorm)
-                || CountryRulesRepository::compactKey($identifier) !== $bare($query)) {
-                return 'Channel numbers or numbered service names differ.';
-            }
+        if ($queryNumbers !== $sourceNumbers && ! $this->samePrimaryService($query, $sourceNorm, $streamId, $sourceIndex['rules'])) {
+            return 'Channel numbers or numbered service names differ.';
         }
 
         $queryTokens = array_fill_keys($this->tokens($query), true);

@@ -349,6 +349,36 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertSame('keep_disabled', json_decode($details, true)['repair_action']);
     }
 
+    public function test_preview_and_apply_repair_only_the_stale_label_and_preserve_an_uncertain_backup(): void
+    {
+        [$context, $playlist] = $this->configured(['disable_other_groups' => true]);
+        $settings = json_decode(DB::table(ProfileRepository::PROFILES_TABLE)->first()->settings, true);
+        Channel::where('playlist_id', $settings['source_playlist_id'])->update(['name' => 'BBC One Drama', 'title' => 'BBC One Drama']);
+        $saved = ['channel' => 101, 'stream_id_custom' => 'bbc.one',
+            'name_custom' => 'BBC One Festival', 'title_custom' => 'BBC One Festival'];
+        $primary = $this->channel($playlist, [...$saved, 'title' => 'BBC One Drama HD', 'name' => 'BBC One Drama HD']);
+        $backup = $this->channel($playlist, [...$saved, 'enabled' => false, 'title' => 'BBC One Drama +1', 'name' => 'BBC One Drama +1']);
+        $link = ChannelFailover::create(['user_id' => $context->user->id, 'channel_id' => $primary->id, 'channel_failover_id' => $backup->id]);
+        $before = $backup->getAttributes();
+
+        $preview = $this->sync($this->previewContext($context), $playlist);
+        $this->assertSame(1, $preview->data['matching']['fingerprint']);
+        $this->assertSame(1, $preview->data['matching']['needs_review']);
+        $this->assertSame(0, $preview->data['quarantine']['planned']);
+        $this->assertSame('BBC One Festival', $primary->refresh()->title_custom);
+        $this->assertSame(1, $preview->data['writes']['write_plan_channels']);
+
+        $this->sync($context, $playlist);
+        $this->assertSame('BBC One Drama', $primary->refresh()->title_custom);
+        $this->assertSame('BBC One Drama', $primary->name_custom);
+        $this->assertSame('bbc.one', $primary->stream_id_custom);
+        $this->assertEquals(101, $primary->channel);
+        $this->assertSame(0, $this->sync($context, $playlist)->data['writes']['channels_written']);
+        $this->assertSame($before, $backup->refresh()->getAttributes());
+        $this->assertTrue((bool) Group::findOrFail($backup->group_id)->enabled);
+        $this->assertModelExists($link);
+    }
+
     public function test_needs_review_channels_are_quarantined_without_changing_their_matching_decision(): void
     {
         [$context, $playlist] = $this->configured(['disable_other_groups' => true]);

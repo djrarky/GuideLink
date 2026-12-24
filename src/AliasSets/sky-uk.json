@@ -1,7 +1,7 @@
 {
     "id": "sky-uk",
     "name": "Sky UK channel aliases",
-    "revision": 5,
+    "revision": 6,
     "country": "uk",
     "entries": [
         {
@@ -178,13 +178,6 @@
             "target_name": "Nickelodeon",
             "aliases": [
                 "Nick"
-            ]
-        },
-        {
-            "target_stream_id": "615.uk",
-            "target_name": "Nickelodeon +1",
-            "aliases": [
-                "Nick +1"
             ]
         },
         {

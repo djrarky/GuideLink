@@ -83,11 +83,20 @@ structured name rules precede fuzzy scoring. Guide-only fallback can use exact
 or structured matches, but never fuzzy scoring. `MatchDecision` defines which
 decisions are confirmed and which exclusions preserve a channel.
 
-A conflicting custom fingerprint can be replaced when all provider and display
-names identify one current service through exact names or selected aliases.
-Original provider fingerprints, ambiguous names and timeshift conflicts still
-require review. Verified rebrands belong in alias data, not matcher conditions;
-an old channel number alone cannot establish continuity after a lineup change.
+`matchFingerprint` keeps original provider inputs separate from saved display
+labels. There are two decisions to maintain.
+
+- `canRefreshLabel` repairs matching custom title and name fields in place.
+  The old label must share a word with the current name and have no exact owner.
+  Every nonblank provider name must uniquely identify the same valid position
+  through a normalized name or alias. Numbered services and timeshifts must agree.
+- `rematchStoredFingerprint` can move an old custom assignment only when both
+  provider and display names identify one current service through exact names or
+  selected aliases. The original provider ID must allow the move.
+
+Unresolved custom fingerprints carry `fingerprint_unverified` so guide fallback
+and quarantine cannot undo the review decision. Keep verified stable rebrands
+in alias data. A seasonal label or a number alone cannot establish continuity.
 
 ## Transactions And Partial Results
 

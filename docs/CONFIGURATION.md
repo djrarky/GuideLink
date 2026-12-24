@@ -121,7 +121,7 @@ across those sets’ reference guides. Bundled sets are excluded from this picke
 
 ### Read-only bundled defaults
 
-The Sky UK dataset contains 58 alternative names against 33 guide entries,
+Revision 6 of the Sky UK dataset contains 56 alternative names against 32 guide entries,
 including explicit +1 services. Alias Sets stores the dataset reference; profiles
 store their selected set IDs. The entries themselves come directly from
 `src/AliasSets/sky-uk.json`. They do not appear in the editable **Aliases** table.
@@ -432,6 +432,16 @@ sync. An existing stream ID/channel-number fingerprint does not override a
 contradictory timeshift, numbered service, or name identifying another service.
 Those conflicts require review.
 
+GuideLink checks the original provider title, name and stream ID separately
+from saved custom labels. For example, if a temporary cinema name is still
+displayed at 306, the preview can show `provider_name:306.uk` when the original
+feed names uniquely identify today's service at 306. The saved title and name
+must agree, share a word with the current name and have no other exact match.
+The channel number and stream ID stay in place. A conflicting original feed
+can also expose an incorrect backup even when its saved label looks correct.
+Such unresolved custom matches are marked `fingerprint_unverified` and retain
+their metadata and enabled state pending review.
+
 Availability reports always include disabled live channels and attached failover
 coverage. Repair reports also always inspect failovers. Failover
 totals include hidden backups, but enabled-coverage counts still use the channel
@@ -479,8 +489,9 @@ and lock the playlist before applying and saving their audit results.
 Preserve rules take precedence over every exclusion. Quarantine uses matching
 decisions, independently of whether a channel's metadata changed, so an unchanged
 accepted match is not disabled on the next run. Preview results include each
-planned enabled/merge-eligibility change and provider-group disable. Matches
-needing review keep their review results while being disabled. Provider groups
+planned enabled/merge-eligibility change and provider-group disable. Ordinary
+review candidates keep their review results while being disabled. Unverified
+bundled aliases and unresolved stored custom matches are preserved. Provider groups
 containing preserved channels or confirmed matches that stay in that group are
 left enabled; custom, merged and VOD groups are untouched. Group cleanup runs
 only after channel writes, quarantine and matched-channel recovery succeed.
@@ -750,9 +761,12 @@ NOW 90s → NOW 90s & 00s was explicitly confirmed by the playlist owner.
 The Utsav names follow [JioStar's UK/Europe rebrand announcement](https://www.jiostar.com/news/jiostar-brings-back-the-iconic-star-brand-across-the-uk-and-europe/).
 ARY Family follows the [UK broadcaster's retained programme information](https://arydigitaltv.uk/good-morning-pakistan/) and
 [reported rebrand](https://www.bizasialive.com/ary-family-rebrands-to-ary-digital-in-uk/).
-PBC Punjabi identifies [Panjab Broadcasting Channel](https://panjabbc.com/wp-content/uploads/2023/03/PBC-Media-Pack.pdf),
-not the similarly named PTC Punjabi; this semantic alias keeps that distinction
-out of fuzzy spelling rules.
+Sky [announced the closure of Nickelodeon +1](https://helpforum.sky.com/t5/What-s-On/Changes-to-the-TV-Guide-December-2026/td-p/5424866)
+in December 2026. Revision 6 removes the Nick +1 alias for 615 and leaves the
+main Nickelodeon service unchanged.
+PBC Punjabi identifies [Panjab Broadcasting Channel](https://panjabbc.com/wp-content/uploads/2023/03/PBC-Media-Pack.pdf).
+Following [previous interruptions to its Sky listing](https://www.bizasialive.com/panjab-broadcasting-channel-disappears-from-sky-epg-yet-again/),
+the alias stays tied to 768 and is skipped whenever that target is unavailable.
 These are name-identity checks, not verification of the IPTV stream's content.
 
 | Setting | Default | Use |
