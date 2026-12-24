@@ -32,8 +32,9 @@ merge process can involve the configured backup playlists.
 After successful metadata writes and quarantine, Run Sync restores confirmed
 matches to primary/backup selection, including previously disabled channels.
 It uses m3u-editor's ranking and failover records with stored probe results.
-It does not start a scan. Native playlist sync and recurring scrubbers continue
-to perform stream checks; scans can also be started separately in m3u-editor.
+Native playlist sync and recurring scrubbers continue to perform health checks.
+An optional profile setting queues a small batch of media measurements after
+a successful Run Sync. Preview Sync never queues measurements.
 
 The visible actions are **Check Channels**, **Preview Sync**, **Run Sync**, and
 **Preview Alias Set**.
@@ -439,8 +440,21 @@ feed names uniquely identify today's service at 306. The saved title and name
 must agree, share a word with the current name and have no other exact match.
 The channel number and stream ID stay in place. A conflicting original feed
 can also expose an incorrect backup even when its saved label looks correct.
-Such unresolved custom matches are marked `fingerprint_unverified` and retain
-their metadata and enabled state pending review.
+The review reason determines what happens next.
+
+- `fingerprint_unverified` means the evidence is inconclusive. A new case keeps
+  its metadata, enabled state and existing backup links pending review.
+- `provider_conflict` means the original provider fields uniquely identify
+  another valid guide position. With quarantine enabled, Run Sync disables
+  the entry, blocks merging and removes its incoming and outgoing failover
+  links. The saved metadata stays intact. Preview shows the affected links
+  even when the entry was already hidden. A conflict alone cannot move it.
+- A quarantined stream is checked again on each sync. If saved labels still
+  match but the provider names are missing or inconclusive, `awaiting_provider`
+  keeps it out of rotation. A positive match can restore the stream as a
+  primary or backup. A move to another service still requires agreement
+  between the provider and display names. Explicit preservation rules apply
+  throughout.
 
 Availability reports always include disabled live channels and attached failover
 coverage. Repair reports also always inspect failovers. Failover
@@ -598,6 +612,7 @@ these native tables and columns when troubleshooting host compatibility.
 | Match backup streams by | Stream ID | Choose the identifier m3u-editor uses to group matching streams. Stream ID is the normal choice for GuideLink live channels; TMDB ID requires matching TMDB metadata. |
 | Prefer higher resolution | `true` | Prefer higher-resolution streams when choosing the primary stream. Run Sync also enables native live-stream metadata probing after provider imports. Turning this preference off leaves the probing setting unchanged. GuideLink sync uses saved statistics; separate native merge jobs may probe when needed. |
 | Prefer catch-up support | `true` | Prefer eligible streams with catch-up support before applying resolution and playlist preferences. |
+| Refresh measurements older than (days) | `0` | Zero disables the additional job. Set 1–365 days to queue up to 30 confirmed streams per successful sync, including hidden backups. |
 | Avoid primary streams that failed checks | `true` | Exclude failed streams during native primary selection. GuideLink sync recovery always keeps known-dead entries off. Uses saved health results; does not start a new check. |
 | Stream checker | empty | Leave blank for GuideLink to create or reuse its checker for each assigned playlist. A selected checker must belong to that playlist. GuideLink only changes checkers it manages; edit a user-managed checker in m3u-editor's Channel Scrubbers screen. |
 | Avoid primary streams from disabled groups | `true` | Exclude channels in disabled groups when choosing a primary stream. |
@@ -615,13 +630,24 @@ edited directly. Turning the preference off stops enforcement and leaves the
 current probing setting in place. No additional profile switch is required.
 
 This collects codec, resolution and bitrate metadata after a native provider
-import; it is separate from the stream checker's live/dead checks. GuideLink's
-metadata sync does not start probing. The existing only-unprobed, include-disabled,
+import. The stream checker separately records live/dead results.
+The existing only-unprobed, include-disabled,
 per-channel opt-out, timeout, batching and VOD probing settings remain unchanged,
 as do the settings on additional backup playlists. Enabled-only automatic probing
 skips hidden backups; native merge jobs can obtain missing statistics for eligible
 candidates when comparing resolution. GuideLink recovery continues using saved
 statistics, so new probe results affect a subsequent selection.
+
+**Refresh measurements older than (days)** adds an independent, sequential
+native probe job on the assigned playlist. It uses provider connections and
+the playlist probe timeout. Streams with no previous probe date or a date
+older than the threshold qualify. Known-dead, unconfirmed, opted-out and
+AIO-managed channels are skipped. Each playlist can enqueue one batch per
+hour with a shared cache and an asynchronous queue. Batches rotate by channel
+ID so repeated failures cannot block the rest. Run details show the due count,
+hidden count, batch IDs and queued count under `stream_probes`. A preview
+shows the proposed batch without reserving it. Existing import probe settings
+and additional backup playlists keep their own scope.
 
 GuideLink-managed scrubbers always keep direct live-channel re-enable and VOD
 scanning off. Native auto-merge handles primary/failover recovery after scans.
@@ -812,8 +838,8 @@ records from changes to playlist data, native settings, and saved report rows.
 | Action | Writes data | Use |
 | --- | --- | --- |
 | Check Channels | Run results only | Reports disabled primaries, failover coverage, scrubber context, and source coverage using the playlist's assigned profile. |
-| Preview Sync | Cache and run results only | Previews native settings, matching, groups, logos and quarantine, and counts confirmed recovery candidates. Final primary selection uses current health and native state after metadata is applied. |
-| Run Sync | Native settings, metadata/groups, quarantine, primary/backup state, cache and run results | Applies the profile, metadata and quarantine, then recovers confirmed matches using native primary selection and failover records. Requires confirmation; does not start a scan. |
+| Preview Sync | Cache and run results only | Previews native settings, matching, groups, logos, quarantine, affected links and optional measurement batches. Final primary selection uses current health and native state after metadata is applied. |
+| Run Sync | Native settings, metadata/groups, quarantine, primary/backup state, cache and run results | Applies the profile, metadata and quarantine, then recovers confirmed matches using native primary selection and failover records. Requires confirmation. Can queue optional stream measurements after success. |
 | Preview Alias Set | Run history only | Lists guide targets and alternative names for a saved bundled or custom set, including disabled entries. |
 
 Advanced actions are hidden from the primary menu but remain available by action

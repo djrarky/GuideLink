@@ -78,6 +78,7 @@ class AvailabilityReportAction extends GuideLinkAction
                 $rules,
                 $context,
                 $failoverSummaries,
+                $this->services->channelQuarantine()->states($playlist, $context),
             );
             $summary['source_coverage'] = $analyzer->sourceCoverageSummary($sourceCoverageRows);
         }

@@ -41,6 +41,7 @@ action's `GuideLinkServices` factory throughout the batch.
 | Apply channel policy | `GroupSyncService`, `ChannelWriter`, `ChannelQuarantineService` | Ensure destination groups exist, update metadata, then quarantine unconfirmed channels. |
 | Recover matches | `MatchedChannelRecoveryService`, `MatchedChannelMerge` | Restore merge eligibility, select primaries and rebuild native failovers for confirmed matches; then disable eligible provider groups. |
 | Hand off EPG mapping | `EpgMappingSetupService` | Configure the playlist-wide recurring native map and dispatch `MapPlaylistChannelsToEpg` after successful channel policy writes. Native jobs own channel selection, matching, association and completion. |
+| Schedule measurements | `StreamProbeService` | Plan confirmed live streams with missing or old dates. After success, optionally dispatch one native `ProbeChannelStreamsChunk` job. |
 | Report | `WritePlanBuilder::summary`, `RunResultRepository` | Persist decisions and plans, and return counts, errors and cancellation status. |
 
 Preview follows preparation and planning, previews native settings and saves
@@ -84,7 +85,7 @@ or structured matches, but never fuzzy scoring. `MatchDecision` defines which
 decisions are confirmed and which exclusions preserve a channel.
 
 `matchFingerprint` keeps original provider inputs separate from saved display
-labels. There are two decisions to maintain.
+labels. Keep these decisions separate.
 
 - `canRefreshLabel` repairs matching custom title and name fields in place.
   The old label must share a word with the current name and have no exact owner.
@@ -93,10 +94,17 @@ labels. There are two decisions to maintain.
 - `rematchStoredFingerprint` can move an old custom assignment only when both
   provider and display names identify one current service through exact names or
   selected aliases. The original provider ID must allow the move.
+- `providerPosition` checks raw evidence against both the lineup and guide-only
+  services. An unambiguous contradiction produces `provider_conflict` for
+  ordinary quarantine. Avoid reassigning solely on that basis.
 
-Unresolved custom fingerprints carry `fingerprint_unverified` so guide fallback
-and quarantine cannot undo the review decision. Keep verified stable rebrands
-in alias data. A seasonal label or a number alone cannot establish continuity.
+Ambiguous custom fingerprints carry `fingerprint_unverified` and do not start
+a quarantine. Both sync and coverage pass existing quarantine state into the
+matcher. A stored label needs positive provider evidence for release. Recheck
+links even when a held channel is disabled and has no metadata edits. Count
+distinct link IDs because two held endpoints can share a link. Keep stable
+rebrands in alias data. A seasonal label or a number alone cannot establish
+continuity.
 
 ## Transactions And Partial Results
 
@@ -135,6 +143,12 @@ matches recover too. Recovery reads saved probe statistics rather than invoking
 network probes while holding locks. Review this adapter when host protected
 merge methods change. The separate native rebuild action keeps normal host
 behaviour.
+
+Stream measurement scheduling happens after the EPG handoff outside the
+merge transaction. Its age threshold defaults to zero. A per-playlist cache
+reservation limits dispatches, and a cursor advances past failed probes.
+Preview reads the cursor without changing it. A queue failure is reported as
+a warning and leaves completed metadata and merge work intact.
 
 Recovery locks projected identity fields first. For configured backup playlists,
 it streams just channel IDs and guide IDs through the native merge-key method,

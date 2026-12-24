@@ -105,6 +105,7 @@ class SyncPlaylistAction extends GuideLinkAction
             'excluded_channels' => count($scope['excluded']),
         ]);
 
+        $quarantineStates = $quarantine->states($playlist, $context);
         $matchRows = $matcher->rows(
             $playlist,
             $scope['included'],
@@ -112,6 +113,7 @@ class SyncPlaylistAction extends GuideLinkAction
             $matcher->thresholds($payload, []),
             $rules,
             $context,
+            $quarantineStates,
         );
         $writePlan = $writePlans->rows($matchRows, $groupsByName, $logoSource, $preservedGroupKeys);
         // Quarantine follows matching decisions, including unchanged channels;
@@ -121,6 +123,7 @@ class SyncPlaylistAction extends GuideLinkAction
             $playlist, $channels, $decisions,
             Options::bool($payload, [], 'disable_other_groups', ProfileDefaults::bool('disable_other_groups')),
             $context,
+            $quarantineStates,
         );
         $quarantineResult = null;
         $recoveryResult = null;
@@ -295,6 +298,7 @@ class SyncPlaylistAction extends GuideLinkAction
             'matched_recovery' => $recoveryResult,
             'quarantine' => [
                 'planned' => count($quarantinePlan),
+                'failover_links_to_remove' => count(array_unique(array_merge(...array_column($quarantinePlan, 'failover_link_ids')))),
                 'to_disable' => count(array_filter($quarantinePlan, fn (array $row): bool => $row['action'] === 'quarantine' && $row['current']['enabled'])),
                 'result' => $quarantineResult,
             ],
@@ -314,9 +318,21 @@ class SyncPlaylistAction extends GuideLinkAction
             return PluginActionResult::failure('Channel sync completed, but native EPG mapping setup failed: '.$epgMappingError, $data);
         }
 
+        try {
+            $data['stream_probes'] = $this->services->streamProbes()->schedule(
+                $playlist, $matchRows, ProfileSettings::probeMaxAgeDays($payload), $context,
+            );
+        } catch (RunCancelled) {
+            return PluginActionResult::cancelled('Sync cancelled before scheduling stream measurements. Completed changes were retained.', $data);
+        } catch (\Throwable $exception) {
+            $context->warning('Stream measurement scheduling failed.', ['error' => $exception->getMessage()]);
+            $data['stream_probes'] = ['status' => 'failed'];
+        }
+
         $context->checkpoint(100, $context->dryRun ? 'Sync playlist preview completed.' : 'Sync playlist apply completed.', [
             'matching' => $summary['matching'],
             'writes' => $summary['writes'],
+            'stream_probes' => $data['stream_probes'],
             'run_results' => $resultDetails,
         ], log: true);
 
@@ -325,12 +341,23 @@ class SyncPlaylistAction extends GuideLinkAction
             ? ' Native EPG mapping is '.$epgStatus.'; see EPG Maps for completion.'
             : '';
 
-        return PluginActionResult::success(
-            $context->dryRun
-                ? 'Sync preview completed without changing native settings or channel metadata.'
-                : "Sync completed: {$summary['writes']['channels_written']} metadata update(s), {$summary['writes']['unmanaged_channels_disabled']} unconfirmed channel(s) disabled, {$recoveryResult['enabled']} primary stream(s) enabled, {$recoveryResult['disabled']} duplicate or unavailable entry/entries disabled, and {$summary['writes']['groups_disabled']} provider group(s) disabled.".$epgMessage,
-            [...$data, 'progress' => 100],
-        );
+        $message = $context->dryRun
+            ? 'Sync preview completed without changing native settings or channel metadata.'
+            : "Sync completed with {$summary['writes']['channels_written']} metadata update(s), {$summary['writes']['unmanaged_channels_disabled']} unconfirmed channel(s) disabled, {$recoveryResult['enabled']} primary stream(s) enabled, {$recoveryResult['disabled']} duplicate or unavailable entry/entries disabled, and {$summary['writes']['groups_disabled']} provider group(s) disabled.".$epgMessage;
+        $links = $context->dryRun ? $data['quarantine']['failover_links_to_remove'] : $quarantineResult['failover_links_removed'];
+        if ($links > 0) {
+            $message .= $context->dryRun ? " Quarantine would remove {$links} failover link(s)." : " Quarantine removed {$links} failover link(s).";
+        }
+        $probes = $data['stream_probes'];
+        $message .= match ($probes['status']) {
+            'preview' => " {$probes['due']} stream measurement(s) due, {$probes['planned']} planned for the next batch.",
+            'queued' => " Queued {$probes['queued']} of {$probes['due']} stream measurement(s) due.",
+            'throttled' => ' A stream measurement batch was already queued within the last hour.',
+            'failed', 'queue_unavailable' => ' Check the stream measurement warning in the run log.',
+            default => '',
+        };
+
+        return PluginActionResult::success($message, [...$data, 'progress' => 100]);
     }
 
     /**

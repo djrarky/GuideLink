@@ -78,14 +78,14 @@ class StoredFingerprintTest extends PluginFeatureTestCase
     public function test_a_guide_only_name_cannot_overrule_a_stored_position_or_conceal_a_conflict(): void
     {
         foreach ([
-            ['title_custom' => 'Sky Cinema Drama', 'name_custom' => 'Sky Cinema Drama'],
-            ['title' => 'Sky Cinema Drama', 'name' => 'Sky Cinema Drama'],
-            ['stream_id' => '310.uk'],
-        ] as $changes) {
+            [['title_custom' => 'Sky Cinema Drama', 'name_custom' => 'Sky Cinema Drama'], 'fingerprint_unverified'],
+            [['title' => 'Sky Cinema Drama', 'name' => 'Sky Cinema Drama'], 'provider_conflict'],
+            [['stream_id' => '310.uk'], 'fingerprint_unverified'],
+        ] as [$changes, $expected]) {
             $result = $this->match($changes, [], ['guide_only' => true]);
             $this->assertSame('needs_review', $result['decision']);
             $this->assertSame(306, $result['source']['number']);
-            $this->assertTrue(MatchDecision::isPreserved($result));
+            $this->assertSame($expected, $result['exclusion_reason']);
         }
     }
 
@@ -95,10 +95,27 @@ class StoredFingerprintTest extends PluginFeatureTestCase
         foreach (['Sky Cinema Drama', 'Sky Cinema Action +1', 'Sky Cinema Action 2'] as $provider) {
             $match = $this->match([...$current, 'name' => $provider, 'title' => $provider]);
             $this->assertSame('needs_review', $match['decision']);
-            $this->assertSame('fingerprint_unverified', $match['exclusion_reason']);
+            $explicit = $provider === 'Sky Cinema Drama';
+            $this->assertSame($explicit ? 'provider_conflict' : 'fingerprint_unverified', $match['exclusion_reason']);
+            $this->assertSame($explicit, MatchDecision::shouldQuarantine($match));
             $this->assertSame(306, $match['source']['number']);
         }
         $this->assertSame('needs_review', $this->match([...$current, 'stream_id' => '310.uk'])['decision']);
+    }
+
+    public function test_only_an_unambiguous_current_provider_identity_triggers_quarantine(): void
+    {
+        $provider = ['title' => 'Sky Cinema Drama', 'name' => 'Sky Cinema Drama'];
+        foreach ([
+            $this->match($provider, [], ['guide_valid' => false]),
+            $this->match($provider, ['aliases' => ['Sky Cinema Drama']]),
+            $this->match($provider, ['withheld_aliases' => ['Sky Cinema Transformers']]),
+            $this->match([...$provider, 'stream_id' => '306.uk']),
+        ] as $result) {
+            $this->assertTrue(MatchDecision::isPreserved($result));
+        }
+        $conflict = $this->match(['title' => null, 'name' => null, 'stream_id' => '310.uk']);
+        $this->assertSame('provider_conflict', $conflict['exclusion_reason']);
     }
 
     public function test_optional_primary_number_still_requires_the_original_provider_id(): void

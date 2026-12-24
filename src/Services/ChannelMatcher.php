@@ -42,7 +42,7 @@ use Illuminate\Database\Eloquent\Collection;
  *     tier: int|'', score: int, matched_on: string, source_number: int|'',
  *     source_name: string, source_category: string, source_stream_id: string,
  *     candidate_summary: string, review_reason: string,
- *     alias_sets: array<int, string>, exclusion_reason: ''|'alias_unverified'|'fingerprint_unverified',
+ *     alias_sets: array<int, string>, exclusion_reason: ''|'alias_unverified'|'fingerprint_unverified'|'provider_conflict'|'awaiting_provider',
  *     _native_originals: NativeMetadata, _decision_state: DecisionState
  * }
  */
@@ -90,6 +90,7 @@ class ChannelMatcher
      * @param  list<SourceEntry>  $sourceEntries
      * @param  array<string, int|float>  $thresholds
      * @param  array<string, mixed>  $rules
+     * @param  array<int, mixed>  $quarantined  Existing restrictions keyed by channel ID.
      * @return list<MatchRow>
      */
     public function rows(
@@ -99,6 +100,7 @@ class ChannelMatcher
         array $thresholds,
         array $rules,
         ?PluginExecutionContext $context = null,
+        array $quarantined = [],
     ): array {
         RunProgress::checkCancellation($context);
         $sourceIndex = $this->sourceIndex($sourceEntries, $rules, $thresholds);
@@ -116,7 +118,7 @@ class ChannelMatcher
                 RunProgress::checkCancellation($context);
             }
 
-            $result = $this->match($channel, $sourceIndex, $thresholds);
+            $result = $this->match($channel, $sourceIndex, $thresholds, isset($quarantined[$channel->id]));
             $source = $result['source'];
 
             $rows[] = [
@@ -256,7 +258,7 @@ class ChannelMatcher
      * @param  array<string, int|float>  $thresholds
      * @return MatchResult
      */
-    public function match(Channel $channel, array $sourceIndex, array $thresholds): array
+    public function match(Channel $channel, array $sourceIndex, array $thresholds, bool $quarantined = false): array
     {
         $rules = $sourceIndex['rules'];
         $names = array_map(fn (string $name): array => [
@@ -287,7 +289,7 @@ class ChannelMatcher
             }
         }
         $result ??= $this->matchName($channel, $sourceIndex, $thresholds, $names);
-        if (! MatchDecision::isConfirmed($result['decision']) && ! MatchDecision::isPreserved($result) && $sourceIndex['guide_only'] !== null) {
+        if (! MatchDecision::isConfirmed($result['decision']) && ! isset($result['exclusion_reason']) && $sourceIndex['guide_only'] !== null) {
             // A guide-only fallback needs an exact or structured name match.
             // Skip fuzzy work because it cannot introduce a service outside the lineup.
             $guide = $this->matchName($channel, $sourceIndex['guide_only'], $thresholds, $names, allowFuzzy: false);
@@ -310,6 +312,17 @@ class ChannelMatcher
             if ($aliasShift !== $sourceShift) {
                 $result['decision'] = 'needs_review';
                 $result['review_reason'] = 'Alias changes a timeshift identity.';
+            }
+        }
+
+        // A saved custom label can continue matching after the original feed
+        // loses its name. Absence of a contradiction is insufficient for release.
+        if ($quarantined && $this->hasStoredLabels($channel) && MatchDecision::isConfirmed($result['decision'])) {
+            $keys = $this->providerKeys($channel, $sourceIndex);
+            if ($keys === [] || $this->providerPosition($channel, $keys, $sourceIndex) !== (int) $source['number']) {
+                $result['decision'] = 'needs_review';
+                $result['exclusion_reason'] = 'awaiting_provider';
+                $result['review_reason'] = 'Waiting for the original provider to confirm the guide position before releasing quarantine.';
             }
         }
 
@@ -433,16 +446,8 @@ class ChannelMatcher
     {
         $source = $index['by_stream_id'][$streamId];
         $reason = $this->fingerprintReviewReason($keys, $source, $index, $thresholds, (string) ($channel->stream_id ?: $streamId));
-        $stored = $channel->stream_id_custom !== null && ($channel->title_custom !== null || $channel->name_custom !== null);
-        $providerKeys = [];
-        if ($stored || $reason !== '') {
-            foreach (array_unique([$channel->title, $channel->name]) as $name) {
-                if (trim((string) $name) !== '') {
-                    $providerKeys[] = $this->countryRules->normalize($name, $index['rules']);
-                }
-            }
-            $providerKeys = array_values(array_unique($providerKeys));
-        }
+        $stored = $this->hasStoredLabels($channel);
+        $providerKeys = $stored || $reason !== '' ? $this->providerKeys($channel, $index) : [];
 
         if ($reason !== '' && ($replacement = $this->rematchStoredFingerprint($channel, $keys, $providerKeys, $index, $thresholds))) {
             return $replacement;
@@ -451,6 +456,14 @@ class ChannelMatcher
         if ($stored) {
             $conflict = $this->providerConflict($channel, $providerKeys, $source, $index);
             if ($conflict !== '') {
+                $position = $this->providerPosition($channel, $providerKeys, $index);
+                if ($position !== null && $position !== (int) $source['number'] && ($source['guide_valid'] ?? true)) {
+                    $result = $this->matched('needs_review', 1, $streamId, $source, 100, [],
+                        "Original provider identifies guide position {$position}. Check the feed before reassigning it.");
+                    $result['exclusion_reason'] = 'provider_conflict';
+
+                    return $result;
+                }
                 $reason = $conflict;
             } elseif ($reason !== '' && $this->canRefreshLabel($channel, $keys, $providerKeys, $source, $index)) {
                 return $this->matched('fingerprint', 1, 'provider_name:'.$streamId, $source);
@@ -463,6 +476,52 @@ class ChannelMatcher
         }
 
         return $result;
+    }
+
+    private function hasStoredLabels(Channel $channel): bool
+    {
+        return $channel->stream_id_custom !== null && ($channel->title_custom !== null || $channel->name_custom !== null);
+    }
+
+    /** @return list<string> */
+    private function providerKeys(Channel $channel, array $index): array
+    {
+        $keys = [];
+        foreach (array_unique([$channel->title, $channel->name]) as $name) {
+            if (trim((string) $name) !== '') {
+                $keys[] = $this->countryRules->normalize($name, $index['rules']);
+            }
+        }
+
+        return array_values(array_unique($keys));
+    }
+
+    private function providerHits(string $key, array $index): array
+    {
+        $hits = $this->exactHits($key, $index);
+
+        return $index['guide_only'] === null ? $hits : $hits + $this->exactHits($key, $index['guide_only']);
+    }
+
+    /** Consider only independent, unambiguous provider evidence. Never trust custom fields here. */
+    private function providerPosition(Channel $channel, array $providerKeys, array $index): ?int
+    {
+        $id = (string) $channel->stream_id;
+        $target = $index['by_stream_id'][$id] ?? $index['guide_only']['by_stream_id'][$id] ?? null;
+        foreach ($providerKeys as $key) {
+            $hits = $this->providerHits($key, $index);
+            if (count($hits) !== 1 || isset($index['withheld_aliases'][CountryRulesRepository::compactKey($key)])) {
+                return null;
+            }
+            $candidate = reset($hits)['source'];
+            if ($target !== null && (int) $target['number'] !== (int) $candidate['number']) {
+                return null;
+            }
+            $target = $candidate;
+        }
+
+        return $target && ($target['guide_valid'] ?? true) && ! isset($index['withheld_stream_ids'][$target['stream_id']])
+            ? (int) $target['number'] : null;
     }
 
     /** A custom label must not conceal a provider feed that now identifies a different service. */
@@ -478,10 +537,7 @@ class ChannelMatcher
         $canonical = $index['norm_by_number'][$number];
         [$numbers, $shifts] = $this->identityMarkers($canonical);
         foreach ($providerKeys as $key) {
-            $hits = $this->exactHits($key, $index);
-            if ($index['guide_only'] !== null) {
-                $hits += $this->exactHits($key, $index['guide_only']);
-            }
+            $hits = $this->providerHits($key, $index);
             [$providerNumbers, $providerShifts] = $this->identityMarkers($key);
             $differentNumber = $hits === [] && $providerNumbers !== [] && $numbers !== $providerNumbers
                 && ! $this->samePrimaryService($key, $canonical, $providerId, $index['rules']);

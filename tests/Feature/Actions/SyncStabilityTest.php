@@ -6,6 +6,7 @@ require_once dirname(__DIR__).'/PluginFeatureTestCase.php';
 
 use App\Enums\ChannelLogoType;
 use App\Jobs\MergeChannels;
+use App\Jobs\ProbeChannelStreamsChunk;
 use App\Jobs\ProcessM3uImportChunk;
 use App\Jobs\ProcessM3uImportComplete;
 use App\Models\Channel;
@@ -324,6 +325,70 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertDatabaseMissing('channel_failovers', ['channel_id' => $high->id, 'channel_failover_id' => $duplicate->id]);
     }
 
+    public function test_refresh_keeps_catchup_ahead_of_a_higher_resolution_backup(): void
+    {
+        [$context, $playlist] = $this->configured([
+            'stream_probe_max_age_days' => 30,
+            'auto_merge_check_resolution' => true,
+            'auto_merge_prefer_catchup_as_primary' => true,
+            'auto_merge_exclude_disabled_groups' => false,
+        ]);
+        $video = fn (int $width, int $height): array => [['stream' => compact('width', 'height') + ['codec_type' => 'video']]];
+        $uhd = $this->channel($playlist, ['catchup' => null, 'stream_stats' => $video(3840, 2160), 'stream_stats_probed_at' => now()]);
+        $hd = $this->channel($playlist, ['catchup' => '1', 'stream_stats' => $video(1920, 1080), 'stream_stats_probed_at' => now(), 'enabled' => false]);
+        $this->sync($context, $playlist);
+        $this->assertTrue($hd->refresh()->enabled);
+        $this->assertFalse($uhd->refresh()->enabled);
+        $this->assertTrue($playlist->refresh()->auto_merge_config['prefer_catchup_as_primary']);
+        $this->assertDatabaseHas('channel_failovers', ['channel_id' => $hd->id, 'channel_failover_id' => $uhd->id]);
+    }
+
+    public function test_measurement_refresh_is_opt_in_and_only_queues_confirmed_due_streams_after_apply(): void
+    {
+        config(['queue.default' => 'database']);
+        [$context, $playlist] = $this->configured();
+        $due = ['probe_enabled' => true, 'stream_stats_probed_at' => now()->subDays(31)];
+        $primary = $this->channel($playlist, $due);
+        $backup = $this->channel($playlist, [...$due, 'stream_stats_probed_at' => null, 'enabled' => false]);
+        $this->channel($playlist, [...$due, 'stream_stats_probed_at' => now()]);
+        $this->channel($playlist, [...$due, 'probe_enabled' => false]);
+        $this->channel($playlist, [...$due, 'last_scrubber_live' => false]);
+        $this->channel($playlist, [...$due, 'name' => 'Unknown', 'title' => 'Unknown']);
+        $this->assertSame('disabled', $this->sync($context, $playlist)->data['stream_probes']['status']);
+        $this->settings(['stream_probe_max_age_days' => 30]);
+        $preview = $this->sync($this->previewContext($context), $playlist)->data['stream_probes'];
+        $this->assertSame(2, $preview['due']);
+        $this->assertSame(1, $preview['hidden_due']);
+        $this->assertSame(0, $preview['queued']);
+        Bus::assertNotDispatched(ProbeChannelStreamsChunk::class);
+        $result = $this->sync($context, $playlist)->data['stream_probes'];
+        $this->assertSame(2, $result['queued']);
+        Bus::assertDispatched(ProbeChannelStreamsChunk::class, fn ($job) => $job->channelIds === [$primary->id, $backup->id]);
+        $this->assertSame('throttled', $this->sync($context, $playlist)->data['stream_probes']['status']);
+        Bus::assertDispatchedTimes(ProbeChannelStreamsChunk::class, 1);
+    }
+
+    public function test_measurement_refresh_rotates_bounded_batches_even_when_old_probes_fail(): void
+    {
+        [$context, $playlist] = $this->configured(['stream_probe_max_age_days' => 30]);
+        $ids = [];
+        for ($i = 0; $i < 32; $i++) {
+            $ids[] = $this->channel($playlist, ['probe_enabled' => true, 'stream_stats_probed_at' => null])->id;
+        }
+        config(['queue.default' => 'sync']);
+        $this->assertSame('queue_unavailable', $this->sync($context, $playlist)->data['stream_probes']['status']);
+        Bus::assertNotDispatched(ProbeChannelStreamsChunk::class);
+        config(['queue.default' => 'database']);
+        $first = $this->sync($context, $playlist)->data['stream_probes'];
+        $this->assertSame(32, $first['due']);
+        $this->assertSame(30, $first['queued']);
+        $this->assertSame(array_slice($ids, 0, 30), $first['channel_ids']);
+        $this->travel(61)->minutes();
+        $second = $this->sync($context, $playlist)->data['stream_probes'];
+        $this->assertSame(array_slice($ids, 30), array_slice($second['channel_ids'], 0, 2));
+        Bus::assertDispatchedTimes(ProbeChannelStreamsChunk::class, 2);
+    }
+
     public function test_availability_repair_does_not_reenable_quarantined_channels_with_enabled_failovers(): void
     {
         [$context, $playlist] = $this->configured(['disable_other_groups' => true, 'repair_mode' => 'reenable_master']);
@@ -377,6 +442,70 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertSame($before, $backup->refresh()->getAttributes());
         $this->assertTrue((bool) Group::findOrFail($backup->group_id)->enabled);
         $this->assertModelExists($link);
+    }
+
+    public function test_confirmed_conflicts_detach_until_positive_evidence_allows_native_recovery(): void
+    {
+        [$context, $playlist] = $this->configured(['disable_other_groups' => true]);
+        $settings = json_decode(DB::table(ProfileRepository::PROFILES_TABLE)->first()->settings, true);
+        $source = Playlist::findOrFail($settings['source_playlist_id']);
+        $this->channel($source, ['title' => 'BBC Two', 'name' => 'BBC Two', 'channel' => 102, 'stream_id' => 'bbc.two']);
+        EpgChannel::factory()->createQuietly([
+            'epg_id' => $settings['guide_epg_id'], 'user_id' => $context->user->id,
+            'channel_id' => 'bbc.two', 'display_name' => '102', 'name' => 'BBC Two',
+        ]);
+        $saved = ['channel' => 101, 'stream_id_custom' => 'bbc.one', 'title_custom' => 'BBC One', 'name_custom' => 'BBC One'];
+        $primary = $this->channel($playlist, [...$saved, 'catchup' => '1']);
+        $other = $this->channel($playlist, [...$saved, 'enabled' => false]);
+        $feed = $this->channel($playlist, [...$saved, 'title' => 'BBC Two HD', 'name' => 'BBC Two HD', 'enabled' => false]);
+        $attach = fn (Channel $parent) => ChannelFailover::create([
+            'user_id' => $context->user->id, 'channel_id' => $parent->id, 'channel_failover_id' => $feed->id,
+        ]);
+        $attach($primary);
+        $attach($other);
+        $preview = $this->sync($this->previewContext($context), $playlist);
+        $this->assertSame(2, $preview->data['quarantine']['failover_links_to_remove']);
+        $this->assertSame(0, $preview->data['quarantine']['to_disable']);
+        $this->assertDatabaseCount('channel_failovers', 2);
+        $this->assertTrue((bool) $feed->refresh()->can_merge);
+
+        $apply = $this->sync($context, $playlist);
+        $this->assertSame(2, $apply->data['quarantine']['result']['failover_links_removed']);
+        $this->assertEquals($saved, $feed->refresh()->only(array_keys($saved)));
+        $this->assertFalse((bool) $feed->can_merge);
+        $this->assertFalse($feed->enabled);
+        (new MergeChannels($context->user, collect(), $playlist->id, forceCompleteRemerge: true,
+            deactivateFailoverChannels: true, scrubberAwareMasterSelection: true))->handle();
+        $this->assertDatabaseMissing('channel_failovers', ['channel_failover_id' => $feed->id]);
+        $this->assertDatabaseHas('channel_failovers', ['channel_failover_id' => $other->id]);
+        $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['planned']);
+
+        // An import can change flags and native jobs can recreate links
+        // while the original title is still ambiguous.
+        $feed->forceFill(['title' => 'BBC One +1', 'name' => 'BBC One +1', 'can_merge' => true])->saveQuietly();
+        $attach($other);
+        $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['failover_links_removed']);
+        $this->assertFalse((bool) $feed->refresh()->can_merge);
+
+        foreach (['', 'Unknown feed', 'BBC One +1'] as $name) {
+            $feed->forceFill(['title' => $name, 'name' => $name])->saveQuietly();
+            $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['result']['released']);
+            $this->assertFalse((bool) $feed->refresh()->can_merge);
+        }
+        $feed->forceFill(['title' => 'BBC One HD', 'name' => 'BBC One HD'])->saveQuietly();
+        $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['released']);
+        $this->assertTrue((bool) $feed->refresh()->can_merge);
+        $this->assertDatabaseHas('channel_failovers', ['channel_id' => $primary->id, 'channel_failover_id' => $feed->id]);
+        $this->assertDatabaseCount(ChannelQuarantineService::TABLE, 0);
+
+        // A subsequent reassignment must earn its own confirmation.
+        $feed->forceFill(['title' => 'BBC Two', 'name' => 'BBC Two'])->saveQuietly();
+        $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['quarantined']);
+        $feed->forceFill(['title_custom' => 'BBC Two', 'name_custom' => 'BBC Two'])->saveQuietly();
+        $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['released']);
+        $this->assertSame('bbc.two', $feed->refresh()->stream_id_custom);
+        $this->assertTrue($feed->enabled);
+        $this->assertDatabaseMissing('channel_failovers', ['channel_id' => $primary->id, 'channel_failover_id' => $feed->id]);
     }
 
     public function test_needs_review_channels_are_quarantined_without_changing_their_matching_decision(): void

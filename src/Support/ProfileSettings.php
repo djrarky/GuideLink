@@ -43,6 +43,7 @@ final class ProfileSettings
             'source_playlist_id' => Options::nullableInt($payload['source_playlist_id'] ?? null),
             'alias_set_ids' => $payload['alias_set_ids'] ?? [],
             'logo_source' => self::logoSource($payload),
+            'stream_probe_max_age_days' => self::probeMaxAgeDays($payload),
             ...self::playlistLayout($payload),
             ...self::boolSettings($payload, self::REPORT_BOOL_KEYS),
             'repair_mode' => self::stringDefault($payload, 'repair_mode'),
@@ -57,6 +58,12 @@ final class ProfileSettings
             ...self::nativeOptions($payload),
             ...self::matching($payload),
         ];
+    }
+
+    /** @param array<string, mixed> $payload */
+    public static function probeMaxAgeDays(array $payload): int
+    {
+        return max(0, min(365, Options::number($payload, [], 'stream_probe_max_age_days', ProfileDefaults::int('stream_probe_max_age_days'))));
     }
 
     /**

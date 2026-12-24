@@ -1,7 +1,7 @@
 {
   "id": "guidelink",
   "name": "GuideLink",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "api_version": "1.0.0",
   "description": "Keeps canonical IPTV channels aligned, reports availability, and guards scrubber/failover continuity.",
   "entrypoint": "Plugin.php",
@@ -986,6 +986,13 @@
                     "helper_text": "Prefer higher-resolution streams when choosing the primary stream. Run Sync also enables live-stream metadata probing after provider imports, preserving its scope and other options. Turning this preference off leaves probing unchanged. GuideLink sync uses saved statistics; native merge jobs may probe when needed."
                   },
                   {
+                    "id": "settings.stream_probe_max_age_days",
+                    "label": "Refresh measurements older than (days)",
+                    "type": "number",
+                    "default": 0,
+                    "helper_text": "Set 1–365 days to queue up to 30 missing or stale measurements after a successful Run Sync, including confirmed hidden backups. Probes use provider connections. Zero disables this. Preview never queues probes."
+                  },
+                  {
                     "id": "settings.auto_merge_prefer_catchup_as_primary",
                     "label": "Prefer catch-up support",
                     "type": "boolean",
@@ -1675,7 +1682,7 @@
           "label_attribute": "name",
           "scope": "owned",
           "required": false,
-          "helper_text": "Apply profile settings, update channel metadata and quarantine, then recover confirmed matches as primaries or backups. Uses saved stream-check results; does not start a scan."
+          "helper_text": "Apply profile settings, update channel metadata and quarantine, then recover confirmed matches as primaries or backups. Optional measurement refresh queues a limited batch after success."
         },
         {
           "id": "assigned_playlists",

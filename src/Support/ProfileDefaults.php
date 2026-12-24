@@ -55,6 +55,7 @@ final class ProfileDefaults
         'auto_merge_force_complete_remerge' => ['default' => true, 'manifest' => true],
         'auto_merge_merge_key' => ['default' => 'stream_id', 'manifest' => true],
         'auto_merge_check_resolution' => ['default' => true, 'manifest' => true],
+        'stream_probe_max_age_days' => ['default' => 0, 'manifest' => true],
         'auto_merge_prefer_catchup_as_primary' => ['default' => true, 'manifest' => true],
         'auto_merge_exclude_disabled_groups' => ['default' => true, 'manifest' => true],
         'auto_merge_scrubber_aware_master_selection' => ['default' => true, 'manifest' => true],

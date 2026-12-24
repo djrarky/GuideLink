@@ -82,6 +82,7 @@ class AvailabilityAnalyzer
      * @param  array<int, true>  $scrubberChannelIds
      * @param  array<string, int|float>  $thresholds  Complete settings from ChannelMatcher::thresholds().
      * @param  array<string, mixed>  $rules
+     * @param  array<int, object>  $quarantined  Restrictions keyed by channel ID.
      * @param  array<int, FailoverSummary>|null  $failoverSummaries  Summaries from this report's loaded channels.
      * @return array<int, array<string, mixed>>
      */
@@ -94,8 +95,9 @@ class AvailabilityAnalyzer
         array $rules,
         ?PluginExecutionContext $context = null,
         ?array $failoverSummaries = null,
+        array $quarantined = [],
     ): array {
-        $matchesBySourceNumber = $this->matchesBySourceNumber($sourceEntries, $channels, $thresholds, $rules, $context);
+        $matchesBySourceNumber = $this->matchesBySourceNumber($sourceEntries, $channels, $thresholds, $rules, $context, $quarantined);
         $rows = [];
 
         foreach ($sourceEntries as $source) {
@@ -190,9 +192,10 @@ class AvailabilityAnalyzer
      * @param  Collection<int, Channel>  $channels
      * @param  array<string, int|float>  $thresholds
      * @param  array<string, mixed>  $rules
+     * @param  array<int, object>  $quarantined
      * @return array<int, array<int, array{channel: Channel, decision: string, score: int, matched_on: string}>>
      */
-    private function matchesBySourceNumber(array $sourceEntries, Collection $channels, array $thresholds, array $rules, ?PluginExecutionContext $context): array
+    private function matchesBySourceNumber(array $sourceEntries, Collection $channels, array $thresholds, array $rules, ?PluginExecutionContext $context, array $quarantined): array
     {
         $sourceIndex = $this->matcher->sourceIndex($sourceEntries, $rules, $thresholds);
         $matches = [];
@@ -202,7 +205,7 @@ class AvailabilityAnalyzer
                 $context?->heartbeat('Checking source coverage: '.($position + 1).' of '.$channels->count().' channels.');
                 RunProgress::checkCancellation($context);
             }
-            $result = $this->matcher->match($channel, $sourceIndex, $thresholds);
+            $result = $this->matcher->match($channel, $sourceIndex, $thresholds, isset($quarantined[$channel->id]));
             $source = $result['source'];
             if (! is_array($source) || ! isset($source['number'])) {
                 continue;

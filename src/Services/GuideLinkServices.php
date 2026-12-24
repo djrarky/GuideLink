@@ -63,6 +63,11 @@ class GuideLinkServices
         return new MatchedChannelRecoveryService;
     }
 
+    public function streamProbes(): StreamProbeService
+    {
+        return new StreamProbeService;
+    }
+
     public function countryRules(): CountryRulesRepository
     {
         return $this->rules ??= new CountryRulesRepository;

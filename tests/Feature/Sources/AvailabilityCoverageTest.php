@@ -17,6 +17,18 @@ use Illuminate\Database\Eloquent\Collection;
 
 class AvailabilityCoverageTest extends PluginFeatureTestCase
 {
+    public function test_stored_labels_alone_cannot_count_a_quarantined_stream_as_coverage(): void
+    {
+        $source = ['number' => 101, 'stream_id' => 'bbc.one', 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => [], 'guide_valid' => true];
+        $channel = $this->channel(1, '', false)->forceFill([
+            'channel' => 101, 'stream_id' => 'bbc.one', 'stream_id_custom' => 'bbc.one',
+            'title_custom' => 'BBC One', 'name_custom' => 'BBC One',
+        ]);
+        [$rows] = $this->coverage([$source], [$channel], quarantined: [1 => (object) []]);
+        $this->assertSame(1, $rows[0]['review_matches']);
+        $this->assertSame(0, $rows[0]['disabled_matches']);
+    }
+
     public function test_sync_summary_counts_unique_confirmed_and_review_only_sources_separately(): void
     {
         $countries = new CountryRulesRepository;
@@ -156,7 +168,7 @@ class AvailabilityCoverageTest extends PluginFeatureTestCase
             ->setRelation('failovers', new Collection);
     }
 
-    private function coverage(array $sources, array $channels, array $settings = []): array
+    private function coverage(array $sources, array $channels, array $settings = [], array $quarantined = []): array
     {
         $countries = new CountryRulesRepository;
         $matcher = new ChannelMatcher($countries);
@@ -164,6 +176,7 @@ class AvailabilityCoverageTest extends PluginFeatureTestCase
         $rows = $analyzer->sourceCoverageRows(
             (new Playlist)->forceFill(['id' => 1, 'uuid' => 'test']), $sources, new Collection($channels), [],
             $matcher->thresholds($settings, []), $countries->resolve([], []),
+            quarantined: $quarantined,
         );
 
         return [$rows, $analyzer->sourceCoverageSummary($rows)];

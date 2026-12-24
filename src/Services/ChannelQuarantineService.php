@@ -23,40 +23,56 @@ class ChannelQuarantineService
 {
     public const TABLE = 'plugin_guidelink_quarantines';
 
-    /**
-     * Plan from matching decisions, never from whether metadata happened to change.
-     *
-     * @param  Collection<int, Channel>  $channels
-     * @param  list<MatchRow|ExcludedRow>  $decisions
-     * @return array<int, array<string, mixed>>
-     */
-    public function plan(Playlist $playlist, Collection $channels, array $decisions, bool $enabled, PluginExecutionContext $context): array
+    /** @return array<int, object> */
+    public function states(Playlist $playlist, PluginExecutionContext $context): array
     {
         if (! Schema::hasTable(self::TABLE)) {
             throw new \RuntimeException('GuideLink quarantine schema is missing. Approve and trust the updated plugin through the host install flow before syncing.');
         }
 
-        $states = DB::table(self::TABLE)
+        return DB::table(self::TABLE)
             ->where('extension_plugin_id', $context->plugin->id)
             ->where('playlist_id', $playlist->id)
-            ->get()->keyBy('channel_id');
+            ->get(['id', 'channel_id', 'original_can_merge'])->keyBy('channel_id')->all();
+    }
+
+    /**
+     * Plan from matching decisions, never from whether metadata happened to change.
+     *
+     * @param  Collection<int, Channel>  $channels
+     * @param  list<MatchRow|ExcludedRow>  $decisions
+     * @param  array<int, object>|null  $states
+     * @return array<int, array<string, mixed>>
+     */
+    public function plan(Playlist $playlist, Collection $channels, array $decisions, bool $enabled, PluginExecutionContext $context, ?array $states = null): array
+    {
+        $states ??= $this->states($playlist, $context);
         $channels = $channels->keyBy('id');
         $linked = [];
-        if ($enabled && $states->isNotEmpty()) {
-            foreach ($this->failoverLinks($playlist, $states->keys()->all())->get(['channel_id', 'channel_failover_id']) as $link) {
-                $linked[$link->channel_id] = $linked[$link->channel_failover_id] = true;
+        if ($enabled) {
+            $ids = array_column(array_filter($decisions, MatchDecision::shouldQuarantine(...)), 'channel_id');
+            $links = $this->failoverLinks($playlist, array_unique([...array_keys($states), ...$ids]));
+            foreach ($links->get(['id', 'channel_id', 'channel_failover_id']) as $link) {
+                $linked[$link->channel_id][] = $link->id;
+                $linked[$link->channel_failover_id][] = $link->id;
             }
         }
         $rows = [];
 
         foreach ($decisions as $decision) {
             $channel = $channels->get($decision['channel_id']);
-            if (! $channel || MatchDecision::isPreserved($decision)) {
+            if (! $channel) {
                 continue;
             }
 
-            $state = $states->get($channel->id);
-            $quarantine = $enabled && MatchDecision::shouldQuarantine($decision);
+            $state = $states[$channel->id] ?? null;
+            // Uncertain evidence cannot start quarantine. If already held,
+            // keep enforcing it even when a native job recreated old links.
+            $waiting = $state && in_array($decision['exclusion_reason'] ?? '', ['fingerprint_unverified', 'alias_unverified'], true);
+            if (MatchDecision::isPreserved($decision) && ! $waiting) {
+                continue;
+            }
+            $quarantine = $enabled && ($waiting || MatchDecision::shouldQuarantine($decision));
             $release = $state && (! $enabled || MatchDecision::isConfirmed($decision['decision']));
             if ((! $quarantine || ($state && ! $channel->enabled && ! $channel->can_merge && ! isset($linked[$channel->id]))) && ! $release) {
                 continue;
@@ -68,6 +84,7 @@ class ChannelQuarantineService
                 'state_id' => $state?->id,
                 'decision_state' => ChannelAttributes::decisionState($channel),
                 'action' => $quarantine ? 'quarantine' : 'release',
+                'failover_link_ids' => $quarantine ? ($linked[$channel->id] ?? []) : [],
                 'reason' => ($decision['exclusion_reason'] ?? '') ?: $decision['decision'],
                 'current' => ['enabled' => (bool) $channel->enabled, 'can_merge' => (bool) $channel->can_merge],
                 'desired' => [
