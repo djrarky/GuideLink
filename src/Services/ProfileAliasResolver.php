@@ -65,9 +65,19 @@ final class ProfileAliasResolver
             }
             $this->validateGuides($sets, $entries, $payload, $context, $bundles);
             $resolved = $this->resolveSets($entries, $payload, $sets);
-            if ($resolved['unavailable_targets'] !== []) {
+            // A bundled service can disappear from the guide temporarily.
+            // Keep missing custom targets actionable even in a mixed profile.
+            [$bundled, $custom] = collect($resolved['unavailable_targets'])->partition(
+                fn (array $target): bool => (bool) $selected->get($target['set_id'])->bundle_id,
+            );
+            if ($bundled->isNotEmpty()) {
+                $context->info('Bundled alias targets are unavailable in this profile. GuideLink skipped these aliases and continued normal matching.', [
+                    'unavailable_alias_targets' => $bundled->values()->all(),
+                ]);
+            }
+            if ($custom->isNotEmpty()) {
                 $context->warning('Alias targets are unavailable in this profile. Their mappings were skipped; ordinary matching rules still apply.', [
-                    'unavailable_alias_targets' => $resolved['unavailable_targets'],
+                    'unavailable_alias_targets' => $custom->values()->all(),
                 ]);
             }
 

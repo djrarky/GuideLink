@@ -16,6 +16,7 @@ use AppLocalPlugins\GuideLink\Plugin;
 use AppLocalPlugins\GuideLink\Services\BundledAliasService;
 use AppLocalPlugins\GuideLink\Services\ProfileAliasResolver;
 use AppLocalPlugins\GuideLink\Services\ProfileRepository;
+use AppLocalPlugins\GuideLink\Services\SourceCacheService;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 use Carbon\CarbonImmutable;
@@ -23,6 +24,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class BundledAliasesTest extends PluginFeatureTestCase
 {
@@ -42,7 +45,7 @@ class BundledAliasesTest extends PluginFeatureTestCase
         $sets = DB::table(ProfileAliasResolver::SETS)->get()->toArray();
         $result = $this->runGuideLinkAction('preview_alias_set', ['alias_set_id' => $set], $context);
         $this->assertTrue($result->success, $result->summary);
-        $this->assertSame(['guide_entries' => 32, 'alternative_names' => 56], $result->data['totals']);
+        $this->assertSame(['guide_entries' => 32, 'alternative_names' => 57], $result->data['totals']);
         $this->assertNotContains('615.uk', array_column($result->data['entries'], 'guide_id'));
         $this->assertSame('Read-only bundled defaults', $result->data['source']);
         $this->assertSame('sky-uk', $result->data['bundle_id']);
@@ -259,6 +262,7 @@ class BundledAliasesTest extends PluginFeatureTestCase
         $this->assertSame(['Sky Cinema Select'], $resolved[0]['withheld_aliases']);
         $this->assertArrayHasKey('SKY CINEMA HITS', $resolved[1]['profile_aliases']);
         $warning = $context->run->logs()->where('message', 'like', 'Bundled aliases conflict%')->firstOrFail();
+        $this->assertSame('warning', $warning->level);
         $this->assertSame(['Sky Cinema Select'], $warning->context['aliases']);
 
         $this->assertSame($resolved, $resolver->apply($entries, $payload, $context));
@@ -370,14 +374,102 @@ class BundledAliasesTest extends PluginFeatureTestCase
         $this->assertSame($epgChannelId, $fresh->refresh()->epg_channel_id);
     }
 
-    public function test_missing_target_warns_and_skips_without_installing_partial_defaults(): void
+    public function test_missing_bundled_target_is_informational_without_installing_partial_defaults(): void
     {
         [$context, $playlist] = $this->prepare(true);
         EpgChannel::where('channel_id', '705.uk')->delete();
         $result = $this->runGuideLinkAction('sync_playlist', ['playlist_id' => $playlist->id], $context);
         $this->assertTrue($result->success, $result->summary);
-        $this->assertTrue($context->run->logs()->where('message', 'like', 'Alias targets are unavailable%')->exists());
+        $log = $context->run->logs()->where('message', 'like', 'Bundled alias targets are unavailable%')->sole();
+        $this->assertSame('info', $log->level);
+        $this->assertSame('705.uk', $log->context['unavailable_alias_targets'][0]['target_stream_id']);
+        $this->assertFalse($context->run->logs()->where('level', 'warning')->where('message', 'like', '%alias targets are unavailable%')->exists());
         $this->assertDatabaseCount(ProfileAliasResolver::ALIASES, 0);
+    }
+
+    public function test_missing_custom_and_bundled_targets_are_logged_separately_in_one_profile(): void
+    {
+        [$context, , $set] = $this->prepare(true);
+        $guide = DB::table(ProfileAliasResolver::SETS)->where('id', $set)->value('guide_epg_id');
+        $custom = DB::table(ProfileAliasResolver::SETS)->insertGetId([
+            'extension_plugin_id' => $context->plugin->id, 'name' => 'Custom', 'country' => 'uk',
+            'guide_epg_id' => $guide, 'enabled' => true,
+        ]);
+        DB::table(ProfileAliasResolver::ALIASES)->insert([
+            'extension_plugin_id' => $context->plugin->id, 'alias_set_ids' => json_encode([$custom]),
+            'target_stream_id' => 'missing.uk', 'aliases' => json_encode(['Old name']), 'enabled' => true,
+        ]);
+        EpgChannel::where('channel_id', '768.uk')->delete();
+        $entries = [];
+        foreach ((new BundledAliasService)->load('sky-uk')['entries'] as $row) {
+            if ($row['target_stream_id'] !== '768.uk') {
+                $entries[] = ['number' => (int) $row['target_stream_id'], 'name' => $row['target_name'],
+                    'aliases' => [], 'stream_id' => $row['target_stream_id'], 'guide_valid' => true];
+            }
+        }
+        (new ProfileAliasResolver)->apply($entries, ['guide_epg_id' => $guide, 'alias_set_ids' => [$set, $custom]], $context);
+        $info = $context->run->logs()->where('level', 'info')->where('message', 'like', 'Bundled alias targets%')->sole();
+        $warning = $context->run->logs()->where('level', 'warning')->sole();
+        $this->assertSame(['768.uk'], array_column($info->context['unavailable_alias_targets'], 'target_stream_id'));
+        $this->assertSame(['missing.uk'], array_column($warning->context['unavailable_alias_targets'], 'target_stream_id'));
+    }
+
+    public static function pbcListings(): array
+    {
+        return [
+            'full source name' => ['Panjab Broadcasting Channel', 'PBC', true],
+            'abbreviated source name' => ['PBC', 'PBC', true],
+            'guide returns first' => [null, 'PBC', true],
+            'number reassigned' => ['Other Network', 'Other Network', false],
+        ];
+    }
+
+    #[DataProvider('pbcListings')]
+    public function test_held_pbc_stream_needs_the_correct_service_to_return(?string $listing, string $guideName, bool $release): void
+    {
+        Storage::fake('local');
+        [$context, $playlist] = $this->prepare(false);
+        $profiles = DB::table(ProfileRepository::PROFILES_TABLE);
+        $settings = [
+            ...json_decode($profiles->value('settings'), true),
+            'source_mode' => 'scraper_cache', 'country' => 'uk', 'provider' => 'sky', 'provider_source' => 'tvchannellists',
+            'region' => '7', 'min_channels' => 1, 'disable_other_groups' => true,
+        ];
+        $profiles->update(['settings' => json_encode($settings)]);
+        $cache = new SourceCacheService;
+        $config = $cache->config($settings, []);
+        $entries = [['number' => 705, 'name' => 'Star Plus', 'category' => 'International', 'aliases' => []]];
+        $cache->writeLastGood($config, $entries, ['channel_count' => 1]);
+        EpgChannel::where('channel_id', '768.uk')->delete();
+        $feed = Channel::factory()->createQuietly([
+            'playlist_id' => $playlist->id, 'user_id' => $context->user->id, 'group_id' => null,
+            'title' => 'IN: PBC PUNJABI ᴴᴰ ◉', 'name' => 'IN: PBC PUNJABI ᴴᴰ ◉',
+            'title_custom' => 'Panjab Broadcasting Channel', 'name_custom' => 'Panjab Broadcasting Channel',
+            'channel' => 768, 'stream_id_custom' => '768.uk', 'stream_id' => 'TS',
+            'enabled' => true, 'can_merge' => true, 'last_scrubber_live' => true, 'is_vod' => false,
+        ]);
+        $sync = fn () => $this->runGuideLinkAction('apply_sync_playlist', ['playlist_id' => $playlist->id], $context);
+        $missing = $sync();
+        $this->assertTrue($missing->success, $missing->summary);
+        $this->assertFalse($feed->refresh()->enabled);
+        $this->assertFalse((bool) $feed->can_merge);
+
+        EpgChannel::factory()->createQuietly([
+            'epg_id' => $settings['guide_epg_id'], 'user_id' => $context->user->id,
+            'channel_id' => '768.uk', 'display_name' => '768', 'name' => $guideName,
+        ]);
+        if ($listing !== null) {
+            $entries[] = ['number' => 768, 'name' => $listing, 'category' => 'International', 'aliases' => []];
+            $cache->writeLastGood($config, $entries, ['channel_count' => 2]);
+        }
+        $returned = $sync();
+        $this->assertTrue($returned->success, $returned->summary);
+        $this->assertSame($release, $feed->refresh()->enabled);
+        $this->assertSame($release, (bool) $feed->can_merge);
+        $this->assertSame((int) $release, $returned->data['quarantine']['result']['released']);
+        $this->assertSame('768.uk', $feed->stream_id_custom);
+        $this->assertSame(! $release, $context->run->logs()->where('level', 'warning')
+            ->where('message', 'like', 'Bundled alias identity changed%')->exists());
     }
 
     public function test_guide_formatting_and_short_names_pass_but_timeshift_mismatch_withholds_alias(): void

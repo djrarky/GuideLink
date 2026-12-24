@@ -70,7 +70,9 @@ Keep these ordering constraints visible when editing the action:
   Metadata planning has no EPG association fields and only resets `logo_type`
   for an explicit provider-logo choice. Native `set_epg_icon=false` preserves
   existing preferences, so it cannot perform that reset.
-- A stale bundled alias is withheld with a warning. Affected unresolved channels
+- Missing bundled targets are informational. Keep missing custom targets in a
+  separate warning and retain the target IDs in each log entry.
+- A conflicting bundled alias is withheld with a warning. Affected unresolved channels
   are preserved from quarantine, recovery and provider-group cleanup. Existing
   custom or provider IDs enter native mapping independently of alias sets.
   A bundled alias name belonging to another current source/guide channel is

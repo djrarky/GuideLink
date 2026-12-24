@@ -281,10 +281,11 @@ to identify dataset changes in previews. Register new dataset IDs in
 
 Bundled target identities are checked against actual guide names using normalized,
 spacing-insensitive equality, not fuzzy matching or source names. Custom sets
-shared across guides require matching target names as well as IDs. Missing runtime
-targets warn and skip, while ambiguity and conflicts remain errors. Explicit aliases
-can contain different digits from their targets; automatic matching retains number
-checks. Include +1 names explicitly against their +1 guide IDs.
+shared across guides require matching target names as well as IDs. Missing bundled
+targets log at info level. Missing custom targets and conflicting bundled identities
+log separate warnings. Ambiguous targets and conflicting custom aliases stop the run.
+Explicit aliases can contain different digits from their targets. Automatic matching
+retains number checks. Include +1 names explicitly against their +1 guide IDs.
 
 Use `canonical_subs` only when a family-wide transformation needs a pattern.
 Spacing, punctuation, configured number words, quality tags, guide-name aliases,

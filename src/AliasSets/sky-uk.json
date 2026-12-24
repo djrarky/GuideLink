@@ -1,7 +1,7 @@
 {
     "id": "sky-uk",
     "name": "Sky UK channel aliases",
-    "revision": 6,
+    "revision": 7,
     "country": "uk",
     "entries": [
         {
@@ -36,7 +36,8 @@
             "target_stream_id": "768.uk",
             "target_name": "Panjab Broadcasting Channel",
             "aliases": [
-                "PBC Punjabi"
+                "PBC Punjabi",
+                "Panjab Broadcasting Channel"
             ],
             "guide_names": [
                 "PBC"

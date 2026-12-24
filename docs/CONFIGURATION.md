@@ -122,7 +122,7 @@ across those sets’ reference guides. Bundled sets are excluded from this picke
 
 ### Read-only bundled defaults
 
-Revision 6 of the Sky UK dataset contains 56 alternative names against 32 guide entries,
+Revision 7 of the Sky UK dataset contains 57 alternative names against 32 guide entries,
 including explicit +1 services. Alias Sets stores the dataset reference; profiles
 store their selected set IDs. The entries themselves come directly from
 `src/AliasSets/sky-uk.json`. They do not appear in the editable **Aliases** table.
@@ -156,11 +156,14 @@ The set’s country must match the profile’s country.
 
 Explicit aliases may contain different digits from their target, for example
 Movies4Men → GREAT! Action. Timeshift checks still apply: +1 names must point to +1
-services. Automatic and fuzzy matching retain numbered-service checks. Missing
-targets produce a warning and their aliases are skipped; ordinary matching still
-applies. Ambiguity, conflicting names and invalid configuration stop the run before
-native settings or channel writes. A selected disabled/deleted set must be restored
-or removed from the profile before running again.
+services. Automatic and fuzzy matching retain numbered-service checks.
+If a target is absent, GuideLink skips its aliases and continues ordinary matching.
+Missing bundled targets are logged as information. Missing custom targets still
+produce a separate warning, even when both occur in the same run. A bundled name
+that belongs to another service still triggers a warning. Ambiguous targets,
+conflicting custom aliases and invalid configuration stop the run before native
+settings or channel writes. Restore or deselect a disabled or deleted set before
+running again.
 
 Matches record `profile_alias` and the set ID/name in Run Results. Bundled defaults
 and custom edits are read on each preview, report, manual sync or scheduled sync.
@@ -817,6 +820,9 @@ main Nickelodeon service unchanged.
 PBC Punjabi identifies [Panjab Broadcasting Channel](https://panjabbc.com/wp-content/uploads/2023/03/PBC-Media-Pack.pdf).
 Following [previous interruptions to its Sky listing](https://www.bizasialive.com/panjab-broadcasting-channel-disappears-from-sky-epg-yet-again/),
 the alias stays tied to 768 and is skipped whenever that target is unavailable.
+Revision 7 also recognises the saved full name so a held PBC Punjabi stream can
+recover if the guide restores the service under the short name PBC. Reuse of 768
+by a different broadcaster does not establish a match.
 These are name-identity checks, not verification of the IPTV stream's content.
 
 | Setting | Default | Use |
