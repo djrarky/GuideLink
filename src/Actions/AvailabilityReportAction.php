@@ -9,6 +9,7 @@ use AppLocalPlugins\GuideLink\Services\FailoverReport;
 use AppLocalPlugins\GuideLink\Support\Options;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
 use AppLocalPlugins\GuideLink\Support\ProfileSettings;
+use Illuminate\Support\Str;
 
 class AvailabilityReportAction extends GuideLinkAction
 {
@@ -124,7 +125,8 @@ class AvailabilityReportAction extends GuideLinkAction
         return PluginActionResult::success(
             "Availability report completed for {$playlist->name}: {$summary['availability']['enabled']} enabled, {$summary['availability']['disabled']} disabled. "
             ."{$summary['failover']['without_backup']} without backups, {$summary['failover']['failed_backups']} failed backups, "
-            ."{$summary['failover']['stale_measurements']} stale and {$summary['failover']['missing_measurements']} missing measurements. {$loss}",
+            ."{$summary['failover']['stale_measurements']} stale and {$summary['failover']['missing_measurements']} missing measurements. {$loss}"
+            .$this->candidateSummary($summary['failover']['backup_candidate_counts']),
             [
                 ...$summary,
                 'totals' => $summary['availability'],
@@ -132,5 +134,16 @@ class AvailabilityReportAction extends GuideLinkAction
                 'progress' => 100,
             ],
         );
+    }
+
+    /** @param  array<string, int>  $counts */
+    private function candidateSummary(array $counts): string
+    {
+        $parts = [];
+        foreach ($counts as $reason => $count) {
+            $parts[] = $count.' '.Str::plural(FailoverReport::CANDIDATE_LABELS[$reason], $count);
+        }
+
+        return $parts === [] ? '' : ' Backup review found '.implode(', ', $parts).'.';
     }
 }

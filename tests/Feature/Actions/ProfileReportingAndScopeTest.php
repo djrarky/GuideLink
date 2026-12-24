@@ -16,6 +16,39 @@ class ProfileReportingAndScopeTest extends PluginFeatureTestCase
 {
     use RefreshDatabase;
 
+    public function test_check_channels_saves_candidate_ids_once_and_summarizes_only_the_counts(): void
+    {
+        [$context, $playlist] = $this->context(applyPluginSchema: true);
+        $source = Playlist::factory()->for($context->user)->createQuietly();
+        $this->assignProfile($context, $playlist, [
+            'guide_epg_id' => $this->guideEpgId($context),
+            'source_playlist_id' => $source->id,
+        ]);
+        $create = fn (Playlist $target, string $name, bool $enabled) => Channel::factory()->createQuietly([
+            'playlist_id' => $target->id, 'user_id' => $context->user->id,
+            'enabled' => $enabled, 'is_vod' => false, 'channel' => $enabled ? 101 : null,
+            'name' => $name, 'title' => $name, 'stream_id' => null,
+        ]);
+        $create($source, 'Harbour Sports 1', true);
+        $primary = $create($playlist, 'Harbour Sports 1', true);
+        $missing = $create($playlist, 'Harbour Sports HD', false);
+        $conflict = $create($playlist, 'Harbour Sports 2', false);
+        $report = $this->runGuideLinkAction('availability_report', ['playlist_id' => $playlist->id], $context);
+
+        $this->assertTrue($report->success, $report->summary);
+        $this->assertSame(['numbered_service_conflict' => 1, 'missing_service_number' => 1], $report->data['failover']['backup_candidate_counts']);
+        $this->assertStringContainsString('1 numbered service conflict, 1 missing service number', $report->summary);
+        $this->assertSame(['availability' => 3, 'source_coverage' => 1], $report->data['run_results']['by_type']);
+        $results = DB::table('plugin_guidelink_results')->where('extension_plugin_run_id', $context->run->id);
+        $row = json_decode((clone $results)->where('result_type', 'source_coverage')->value('details'), true);
+        $this->assertSame([$missing->id], $row['review_reasons']['missing_service_number']);
+        $this->assertSame([$conflict->id], $row['review_reasons']['numbered_service_conflict']);
+        $this->assertSame((string) $primary->id, $row['matched_channel_ids']);
+        $this->assertArrayNotHasKey('review_reasons', json_decode($results->where('channel_id', $primary->id)->value('details'), true));
+        $this->assertDatabaseCount('channel_failovers', 0);
+        $this->assertDatabaseCount('plugin_guidelink_quarantines', 0);
+    }
+
     public function test_reports_always_include_disabled_channels_and_failovers_even_with_legacy_flags_off(): void
     {
         [$context, $playlist] = $this->context(applyPluginSchema: true);
@@ -99,6 +132,8 @@ class ProfileReportingAndScopeTest extends PluginFeatureTestCase
         $this->assertSame(2, $check->data['availability']['enabled']);
         $this->assertSame(1, $check->data['source_coverage']['no_iptv_match']);
         $this->assertSame(0, $check->data['failover']['without_backup_with_candidates']);
+        $this->assertSame([], $check->data['failover']['backup_candidate_counts']);
+        $this->assertStringNotContainsString('Backup review', $check->summary);
         $this->assertSame(3, $check->data['run_results']['rows']);
         $details = DB::table('plugin_guidelink_results')->where('result_type', 'source_coverage')->value('details');
         $this->assertArrayNotHasKey('_confirmed_ids', json_decode($details, true));

@@ -48,6 +48,8 @@ use Illuminate\Database\Eloquent\Collection;
  */
 class ChannelMatcher
 {
+    public const NUMBERED_SERVICE_MISMATCH = 'Channel numbers or numbered service names differ.';
+
     private ?array $indexInputs = null;
 
     private array $preparedIndex = [];
@@ -1306,7 +1308,7 @@ class ChannelMatcher
             return 'Plus or timeshift suffix differs from the source channel.';
         }
         if ($queryNumbers !== $sourceNumbers && ! $this->samePrimaryService($query, $sourceNorm, $streamId, $sourceIndex['rules'])) {
-            return 'Channel numbers or numbered service names differ.';
+            return self::NUMBERED_SERVICE_MISMATCH;
         }
 
         $queryTokens = array_fill_keys($this->tokens($query), true);

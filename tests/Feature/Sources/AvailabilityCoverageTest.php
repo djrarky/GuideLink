@@ -55,11 +55,58 @@ class AvailabilityCoverageTest extends PluginFeatureTestCase
         $report = (new FailoverReport(new ChannelRepository, new FailoverHistory([], new ServiceIdentitySnapshot([]))))
             ->build(new Collection($feeds), $rows, [], 0);
         $this->assertSame(1, $report['summary']['without_backup_with_candidates']);
+        $this->assertSame(['region_unverified' => 2], $report['summary']['backup_candidate_counts']);
         $this->assertSame(0, $report['summary']['attachments']);
         $this->assertSame(103, $report['issues'][1]['source_number']);
         $this->assertSame('no_backup_review_candidates', $report['issues'][1]['recommendation']);
         $this->assertSame([1], array_keys($report['issues']));
         $this->assertArrayNotHasKey('review_reasons', $report['issues'][1]);
+    }
+
+    public function test_numbered_service_reviews_use_the_normalized_query_and_keep_timeshift_reasons(): void
+    {
+        $source = ['number' => 970, 'name' => 'BBC Red Button 1', 'category' => 'Other', 'aliases' => [], 'guide_valid' => true];
+        $feeds = [
+            $this->channel(1, 'BBC Red Button 1', true),
+            $this->channel(2, 'UK: BBC Red Button (BK) 4K', false)->forceFill(['channel' => 970]),
+            $this->channel(3, 'UK: BBC Red Button 10 HD', false),
+            $this->channel(4, 'BBC Red Button 1 +1', false),
+        ];
+        [$rows] = $this->coverage([$source], $feeds);
+        $this->assertSame('1', $rows[0]['matched_channel_ids']);
+        $this->assertSame(3, $rows[0]['review_matches']);
+        $reasons = $rows[0]['review_reasons'];
+        $this->assertSame([2], $reasons['missing_service_number']);
+        $this->assertSame([3], $reasons['numbered_service_conflict']);
+        $this->assertSame([4], $reasons['Plus or timeshift suffix differs from the source channel.']);
+
+        $source['name'] = 'BBC Red Button 1 +1';
+        [$rows] = $this->coverage([$source], [$this->channel(5, 'BBC Red Button +1', false)]);
+        $this->assertSame(['missing_service_number' => [5]], $rows[0]['review_reasons']);
+    }
+
+    public function test_backup_review_counts_each_source_once_and_skips_protected_and_disabled_primaries(): void
+    {
+        $first = $this->channel(1, 'High Street TV 1', true);
+        $second = $this->channel(2, 'High Street TV 1 HD', true);
+        $protected = $this->channel(3, 'Sport 1', true);
+        $backup = $this->channel(4, 'Sport 1 HD', false);
+        $protected->setRelation('failovers', new Collection([(new ChannelFailover)->setRelation('channelFailover', $backup)]));
+        $disabled = $this->channel(5, 'Events 1', false);
+        $coverage = [
+            ['source_number' => 666, '_confirmed_ids' => [1, 2], 'review_matches' => 3,
+                'review_reasons' => ['numbered_service_conflict' => [6, 7], 'provider_conflict' => [8]]],
+            ['source_number' => 701, '_confirmed_ids' => [3, 4], 'review_matches' => 1,
+                'review_reasons' => ['missing_service_number' => [9]]],
+            ['source_number' => 702, '_confirmed_ids' => [5], 'review_matches' => 1,
+                'review_reasons' => ['region_unverified' => [10]]],
+        ];
+        $report = (new FailoverReport(new ChannelRepository, new FailoverHistory([], new ServiceIdentitySnapshot([]))))
+            ->build(new Collection([$first, $second, $protected, $backup, $disabled]), $coverage, [], 0);
+
+        $this->assertSame(2, $report['summary']['without_backup_with_candidates']);
+        $this->assertSame(['numbered_service_conflict' => 2, 'other' => 1], $report['summary']['backup_candidate_counts']);
+        $this->assertSame(1, $report['summary']['attachments']);
     }
 
     public function test_stored_labels_alone_cannot_count_a_quarantined_stream_as_coverage(): void

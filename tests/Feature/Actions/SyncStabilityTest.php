@@ -673,6 +673,63 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertDatabaseMissing('channel_failovers', ['channel_id' => $primary->id, 'channel_failover_id' => $feed->id]);
     }
 
+    public function test_bbc_one_uses_the_local_pair_and_leaves_the_alternate_region_intact(): void
+    {
+        [$context, $playlist] = $this->configured(['disable_other_groups' => true, 'auto_merge_prefer_catchup_as_primary' => true]);
+        $settings = json_decode(DB::table(ProfileRepository::PROFILES_TABLE)->value('settings'), true);
+        EpgChannel::factory()->createQuietly([
+            'epg_id' => $settings['guide_epg_id'], 'user_id' => $context->user->id,
+            'channel_id' => 'bbc.london', 'name' => 'BBC One London', 'display_name' => '951',
+        ]);
+        $source = ['source_mode' => 'scraper_cache', 'min_channels' => 1, 'country' => 'uk',
+            'provider' => 'sky', 'provider_source' => 'tvchannellists', 'region' => '7'];
+        $this->settings($source);
+        $cache = new SourceCacheService;
+        $cache->writeLastGood($cache->config($source, []), [
+            ['number' => 101, 'name' => 'BBC One North West', 'category' => 'Entertainment', 'aliases' => []],
+            ['number' => 951, 'name' => 'BBC One London', 'category' => 'Regional', 'aliases' => []],
+        ], ['channel_count' => 2, 'region_name' => 'Granada', 'region_fields' => ['bbc_one' => 'North West', 'itv' => 'Granada']]);
+
+        $saved = ['channel' => 101, 'stream_id_custom' => 'bbc.one', 'title_custom' => 'BBC One North West',
+            'name_custom' => 'BBC One North West', 'last_scrubber_live' => true,
+            'stream_stats' => [['stream' => ['codec_type' => 'video', 'width' => 1920, 'height' => 1080]]]];
+        $generic = $this->channel($playlist, [...$saved, 'name' => 'BBC 1 4K', 'title' => 'BBC 1 4K', 'catchup' => '1']);
+        $london = $this->channel($playlist, ['name' => 'BBC 1 London', 'title' => 'BBC 1 London']);
+        $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['planned']);
+        $this->assertTrue($generic->refresh()->enabled);
+        $this->assertSame(951, $london->refresh()->channel);
+
+        $raw = $this->channel($playlist, [...$saved, 'enabled' => false, 'name' => 'BBC 1 NW', 'title' => 'BBC 1 NW', 'catchup' => '0']);
+        $local = $this->channel($playlist, [...$saved, 'enabled' => false, 'name' => 'BBC ONE NORTH WEST',
+            'title' => 'BBC ONE NORTH WEST', 'catchup' => '1']);
+        foreach ([$local, $raw] as $backup) {
+            ChannelFailover::create(['user_id' => $context->user->id, 'channel_id' => $generic->id, 'channel_failover_id' => $backup->id]);
+        }
+        $preview = $this->sync($this->previewContext($context), $playlist);
+        $this->assertSame(1, $preview->data['quarantine']['planned']);
+        $this->assertSame(2, $preview->data['quarantine']['failover_links_to_remove']);
+        $this->assertTrue($generic->refresh()->enabled);
+        $this->assertFalse($local->refresh()->enabled);
+        $this->assertDatabaseCount('channel_failovers', 2);
+
+        $this->sync($context, $playlist);
+        $this->assertFalse($generic->refresh()->enabled);
+        $this->assertFalse((bool) $generic->can_merge);
+        $this->assertTrue($local->refresh()->enabled);
+        $this->assertFalse($raw->refresh()->enabled);
+        $this->assertDatabaseHas('channel_failovers', ['channel_id' => $local->id, 'channel_failover_id' => $raw->id]);
+        SyncListener::getMergeJob($playlist->fresh())->handle();
+        $this->assertDatabaseCount('channel_failovers', 1);
+        $this->assertDatabaseHas('channel_failovers', ['channel_id' => $local->id, 'channel_failover_id' => $raw->id]);
+        $this->assertTrue($london->refresh()->enabled);
+        $this->assertSame('bbc.london', $london->stream_id_custom);
+        $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['planned']);
+
+        $generic->forceFill(['name' => 'BBC 1 North West', 'title' => 'BBC 1 North West'])->saveQuietly();
+        $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['released']);
+        $this->assertTrue((bool) $generic->refresh()->can_merge);
+    }
+
     public function test_the_local_itv_feed_excludes_generic_primaries_and_backups_until_the_provider_confirms_the_region(): void
     {
         [$context, $playlist] = $this->configured(['disable_other_groups' => true]);

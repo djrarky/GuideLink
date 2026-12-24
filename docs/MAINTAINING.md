@@ -110,13 +110,23 @@ distinct link IDs because two held endpoints can share a link. Keep stable
 rebrands in alias data. A seasonal label or a number alone cannot establish
 continuity.
 
+For regional protection, `ParsedSourceLoader` looks up both the base service
+and its area-qualified name using the selected broadcaster's mapping column.
+The UK country pack permits older area-only snapshots for ITV1. BBC One needs
+the BBC column because the Sky area can use a different name. The shared
+`playlistMatches` pass checks original labels for both sync and reporting.
+
 ### Failover reporting
 
 `AvailabilityReportAction` uses the shared scope filter and matcher once.
 `ChannelRepository::validBackups` applies the same ownership, live type,
 self-reference and distinct-ID checks to availability and history.
 `FailoverReport` adds only findings to the existing channel rows. Review
-reasons are grouped once per source. The internal confirmed ID index is
+reasons are grouped once per source. For a numbered service mismatch,
+`AvailabilityAnalyzer` uses the winning normalized query to distinguish a
+conflicting number from a missing one. Keep the matcher's original reasons
+and decisions intact for sync. The failover summary counts candidates once
+per source with an unprotected primary. The internal confirmed ID index is
 discarded by `RunResultRepository` before storage.
 
 `FailoverHistory` re-reads enabled channels after recovery. It stores one

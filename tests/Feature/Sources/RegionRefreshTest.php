@@ -4,6 +4,8 @@ namespace AppLocalPlugins\GuideLink\Tests\Feature\Sources;
 
 require_once dirname(__DIR__).'/PluginFeatureTestCase.php';
 
+use AppLocalPlugins\GuideLink\Services\ParsedSourceLoader;
+use AppLocalPlugins\GuideLink\Services\SourceCacheService;
 use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\RegionParser;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -12,6 +14,37 @@ use RuntimeException;
 class RegionRefreshTest extends PluginFeatureTestCase
 {
     use RefreshDatabase;
+
+    public function test_bbc_one_region_comes_from_the_bbc_column_and_only_applies_to_the_main_service(): void
+    {
+        [$context] = $this->context();
+        $loader = new ParsedSourceLoader(new SourceCacheService);
+        $region = (new RegionParser($this->reference()))->resolve(7);
+        $snapshot = ['path' => 'fixture', 'metadata' => ['region_name' => 'Granada', 'region_fields' => $region], 'entries' => [
+            ['number' => 101, 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => []],
+            ['number' => 102, 'name' => 'BBC Two', 'category' => 'Entertainment', 'aliases' => []],
+            ['number' => 103, 'name' => 'ITV1', 'category' => 'Entertainment', 'aliases' => []],
+            ['number' => 203, 'name' => 'ITV1 +1', 'category' => 'Entertainment', 'aliases' => []],
+            ['number' => 951, 'name' => 'BBC One London', 'category' => 'Regional', 'aliases' => []],
+        ]];
+        $map = [101 => 'bbc.one', 102 => 'bbc.two', 103 => 'itv', 203 => 'itv.plus', 951 => 'bbc.london'];
+        $load = fn (array $data) => array_column($loader->entries([], $context, $map, [], $data), 'regional_names', 'number');
+        $expected = [101 => ['BBC One North West'], 103 => ['ITV1 Granada', 'ITV Granada']];
+        $this->assertSame($expected, $load($snapshot));
+        $snapshot['entries'][0]['name'] = 'BBC One NW';
+        $this->assertSame($expected, $load($snapshot));
+
+        // A bare alternate must never acquire the selected region.
+        $snapshot['entries'][4]['name'] = 'BBC One';
+        $this->assertSame($expected, $load($snapshot));
+        $snapshot['entries'][0]['name'] = 'BBC One';
+        foreach (['Network', ''] as $field) {
+            $snapshot['metadata']['region_fields']['bbc_one'] = $field;
+            $this->assertSame([103 => $expected[103]], $load($snapshot));
+        }
+        unset($snapshot['metadata']['region_fields']);
+        $this->assertSame([103 => $expected[103]], $load($snapshot));
+    }
 
     public function test_tv_channel_lists_summary_handles_wrapped_country_headings(): void
     {

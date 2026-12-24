@@ -176,12 +176,13 @@ selects BBC One North West. If the source does not identify a unique main feed,
 multiple regional candidates require review. Explicit regional names retain their
 own targets; channel-number ordering never chooses the winner.
 
-The Sky lineup can list ITV1 without an area even when the mapping page
-identifies the local ITV service. GuideLink checks the original provider names
-against that service. For example, an ITV Granada feed confirms the local
-service for region 7. When that feed exists, generic ITV1 streams, including
-those marked 4K, need review. A previous guide ID or edited title cannot
-establish the region. This rule leaves ITV1 +1 and separate regional slots alone.
+For BBC One and ITV1, GuideLink checks original provider names against the
+corresponding BBC or ITV column from the Sky region mapping. The lineup may
+already include the area in the channel name. In region 7 the local services
+are BBC One North West and ITV Granada. When a provider explicitly identifies
+the local feed for a service, generic streams for that service need review,
+including those marked 4K. A previous guide ID or edited title cannot establish
+the region. BBC Two, ITV1 +1 and separate regional slots keep their own matches.
 
 With **Disable channels without a confirmed match** enabled, these review
 entries are quarantined and removed from backup links. A newly confirmed
@@ -522,6 +523,23 @@ retains the other findings in details.
 | `primary_failed`, `backup_failed` or `all_backups_failed` | Inspect the saved health results and the affected IDs. A failed link can still be attached. |
 | `primary_unchecked` or `backup_unchecked` | There is no saved health result for one or more feeds. |
 | `review_measurements` | Inspect the stream IDs with missing or stale measurements. Only eligible confirmed streams can enter the scheduled refresh batch. |
+
+For enabled channels without backups, the run summary counts candidates
+once per source, even when several primaries share it. The counts are in
+`failover.backup_candidate_counts`. A candidate still needs review before it
+can count as coverage.
+
+| Candidate reason | Interpretation |
+|---|---|
+| `numbered_service_conflict` | The matched name carries a different service number, such as High Street TV 4 for High Street TV 1. |
+| `region_unverified` | The original provider labels do not confirm the local feed, such as ITV Granada. |
+| `missing_service_number` | The matched name omits the service number, such as BBC Red Button for BBC Red Button 1. |
+| `other` | Check the original reason in the source row, for example a timeshift difference. |
+
+The source row keeps the IDs grouped under `review_reasons` even when a
+backup is already attached. Number checks use the name after normalization.
+The lineup position, quality labels and timeshift suffixes do not supply a
+service number.
 
 The first successful **Run Sync** on this version establishes the backup
 baseline. **Preview Sync** and **Check Channels** never advance it. Checks

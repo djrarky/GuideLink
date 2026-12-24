@@ -52,6 +52,7 @@ class ParsedSourceLoader
     public function entries(array $payload, PluginExecutionContext $context, array $guideMap, array $guideAliases = [], ?array $sourceSnapshot = null): array
     {
         $sourceMode = strtolower(Options::string($payload, [], 'source_mode', ProfileDefaults::SOURCE_MODE_SCRAPER_CACHE));
+        $rules = $this->countryRules->resolve($payload, []);
         $regionalNames = [];
         if ($sourceMode === ProfileDefaults::SOURCE_MODE_NATIVE_PLAYLIST) {
             $sourceEntries = $this->nativePlaylistEntries($payload, $context);
@@ -59,7 +60,7 @@ class ParsedSourceLoader
         } elseif ($sourceMode === ProfileDefaults::SOURCE_MODE_SCRAPER_CACHE) {
             $cache = $sourceSnapshot ?? $this->cache->readLastGood($this->cache->config($payload, []));
             $sourceEntries = UhdVariants::align($cache['entries'], $guideMap, $guideAliases);
-            $regionalNames = $this->regionalNames($cache['metadata'], $payload);
+            $regionalNames = $this->regionalNames($cache['metadata'], $rules);
             $sourceDetails = ['source_cache_path' => $cache['path']];
             $context->info('Loaded canonical source from last-good scraper cache.', [
                 ...$sourceDetails,
@@ -79,13 +80,17 @@ class ParsedSourceLoader
             $number = $entry['number'];
             $guideValid = isset($guideMap[$number]);
             $missingGuide += $guideValid ? 0 : 1;
-            $names = $guideValid && empty($entry['uhd']) ? ($regionalNames[$entry['name']] ?? []) : [];
+            $names = [];
+            if ($regionalNames && $guideValid && empty($entry['uhd'])
+                && ! in_array($entry['category'], $rules['regional_alternate_categories'], true)) {
+                $names = $regionalNames[$this->countryRules->lookupKey($entry['name'], $rules)] ?? [];
+            }
 
             $entries[] = [
                 'number' => $number,
                 'name' => $entry['name'],
                 'category' => $entry['category'],
-                'aliases' => [...array_values($entry['aliases']), ...$names],
+                'aliases' => [...array_values($entry['aliases']), ...array_diff($names, [$entry['name']])],
                 ...($names !== [] ? ['regional_names' => $names] : []),
                 'stream_id' => $guideMap[$number] ?? (string) ($entry['stream_id'] ?? ''),
                 'guide_valid' => $guideValid,
@@ -109,18 +114,20 @@ class ParsedSourceLoader
     }
 
     /** @return array<string, list<string>> */
-    private function regionalNames(array $metadata, array $payload): array
+    private function regionalNames(array $metadata, array $rules): array
     {
-        $rules = $this->countryRules->resolve($payload, []);
         $names = [];
         foreach ($rules['regional_services'] as $service => $rule) {
-            // Older snapshots only carry the area name. It is a candidate
-            // alias, never proof without an independently labelled local feed.
-            $region = trim((string) (isset($metadata['region_fields'])
-                ? ($metadata['region_fields'][$rule['field']] ?? '')
-                : ($metadata['region_name'] ?? '')));
+            // Older ITV snapshots used the Sky area. That area can differ
+            // from the BBC region, so use it only for services that opt in.
+            $legacy = ! isset($metadata['region_fields']) && ! empty($rule['legacy_area']);
+            $region = trim((string) ($legacy ? ($metadata['region_name'] ?? '') : ($metadata['region_fields'][$rule['field']] ?? '')));
             if ($region !== '' && strcasecmp($region, 'Network') !== 0) {
-                $names[$service] = array_map(fn (string $label): string => $label.' '.$region, $rule['labels']);
+                // The main lineup may already include the selected region.
+                $labels = array_map(fn (string $label): string => $label.' '.$region, $rule['labels']);
+                foreach ([$service, ...$labels] as $name) {
+                    $names[$this->countryRules->lookupKey($name, $rules)] = $labels;
+                }
             }
         }
 

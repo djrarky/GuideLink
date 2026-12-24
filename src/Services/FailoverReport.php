@@ -8,6 +8,13 @@ use Illuminate\Database\Eloquent\Collection;
 /** Count attached backups independently of visibility. Persist exceptions only. */
 final class FailoverReport
 {
+    public const CANDIDATE_LABELS = [
+        'numbered_service_conflict' => 'numbered service conflict',
+        'region_unverified' => 'unverified regional feed',
+        'missing_service_number' => 'missing service number',
+        'other' => 'other candidate',
+    ];
+
     public function __construct(
         private readonly ChannelRepository $channels,
         private readonly FailoverHistory $history,
@@ -24,7 +31,7 @@ final class FailoverReport
         foreach ($coverage as $source) {
             if ($source['review_matches'] > 0) {
                 foreach ($source['_confirmed_ids'] as $id) {
-                    $reviews[$id] = $source['source_number'];
+                    $reviews[$id] = $source;
                 }
             }
         }
@@ -36,7 +43,7 @@ final class FailoverReport
             'failed_primaries' => 0, 'unchecked_primaries' => 0, 'all_backups_failed' => 0,
             'attachments' => 0, 'hidden_attachments' => 0, 'stale_primaries' => 0,
         ];
-        $issues = $backups = $streams = [];
+        $issues = $backups = $streams = $uncovered = [];
         $failed = $unchecked = $stale = $missing = [];
         $cutoff = $days > 0 ? now()->subDays($days)->startOfSecond() : null;
         foreach ($channels as $primary) {
@@ -64,7 +71,10 @@ final class FailoverReport
                 }
                 if (isset($reviews[$id])) {
                     $summary['without_backup_with_candidates']++;
-                    $details['source_number'] = $reviews[$id];
+                    $number = $reviews[$id]['source_number'];
+                    $details['source_number'] = $number;
+                    // Several enabled primaries can refer to the same source.
+                    $uncovered[$number] = $reviews[$id]['review_reasons'];
                 }
             }
 
@@ -110,12 +120,29 @@ final class FailoverReport
             'issues' => $issues,
             'backups' => $backups,
             'summary' => $summary + [
+                'backup_candidate_counts' => $this->candidateCounts($uncovered),
                 'distinct_backups' => count($backups),
                 'failed_backups' => count($failed), 'unchecked_backups' => count($unchecked),
                 'distinct_streams' => count($streams), 'missing_measurements' => count($missing),
                 'stale_measurements' => count($stale), 'stale_backups' => count(array_intersect_key($stale, $backups)),
             ],
         ];
+    }
+
+    /**
+     * @param  array<int, array<string, list<int>>>  $uncovered
+     * @return array<string, int>
+     */
+    private function candidateCounts(array $uncovered): array
+    {
+        $counts = array_fill_keys(array_keys(self::CANDIDATE_LABELS), 0);
+        foreach ($uncovered as $reasons) {
+            foreach ($reasons as $reason => $ids) {
+                $counts[isset($counts[$reason]) ? $reason : 'other'] += count($ids);
+            }
+        }
+
+        return array_filter($counts);
     }
 
     /** The Results table shows one reason. Preserve concurrent issues in details. */

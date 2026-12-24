@@ -224,7 +224,7 @@ class AvailabilityAnalyzer
                 'decision' => (string) $result['decision'],
                 'score' => (int) $result['score'],
                 'matched_on' => (string) ($result['matched_on'] ?? ''),
-                'reason' => ($result['exclusion_reason'] ?? '') ?: $result['review_reason'],
+                'reason' => $this->coverageReason($result),
             ];
         }
 
@@ -241,6 +241,22 @@ class AvailabilityAnalyzer
         }
 
         return $matches;
+    }
+
+    /** @param  array<string, mixed>  $result */
+    private function coverageReason(array $result): string
+    {
+        $reason = ($result['exclusion_reason'] ?? '') ?: $result['review_reason'];
+        $query = $result['candidates'][0]['query'] ?? null;
+        if ($reason !== ChannelMatcher::NUMBERED_SERVICE_MISMATCH || $query === null) {
+            return $reason;
+        }
+
+        // Use the winning normalized query. Quality badges, guide positions
+        // and a shared timeshift such as +1 are not service numbers.
+        $name = preg_replace('/\+\p{Nd}*/u', '', $query) ?? $query;
+
+        return preg_match('/\p{Nd}/u', $name) ? 'numbered_service_conflict' : 'missing_service_number';
     }
 
     /** @return array<string, list<int>> One explanation per distinct review reason. */
