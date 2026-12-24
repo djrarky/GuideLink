@@ -1,7 +1,7 @@
 {
   "id": "guidelink",
   "name": "GuideLink",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "api_version": "1.0.0",
   "description": "Keeps canonical IPTV channels aligned, reports availability, and guards scrubber/failover continuity.",
   "entrypoint": "Plugin.php",
@@ -370,6 +370,93 @@
               "channel_id"
             ],
             "name": "gl_quarantine_plugin_channel_unique"
+          }
+        ]
+      },
+      {
+        "name": "plugin_guidelink_service_identities",
+        "columns": [
+          {
+            "type": "id",
+            "name": "id"
+          },
+          {
+            "type": "foreignId",
+            "name": "extension_plugin_id",
+            "references": "extension_plugins",
+            "on_delete": "cascade"
+          },
+          {
+            "type": "foreignId",
+            "name": "playlist_id",
+            "references": "playlists",
+            "on_delete": "cascade"
+          },
+          {
+            "type": "foreignId",
+            "name": "guide_epg_id",
+            "references": "epgs",
+            "on_delete": "cascade"
+          },
+          {
+            "type": "string",
+            "name": "region",
+            "length": 32
+          },
+          {
+            "type": "string",
+            "name": "service_id",
+            "length": 32
+          },
+          {
+            "type": "integer",
+            "name": "channel_number"
+          },
+          {
+            "type": "string",
+            "name": "stream_id"
+          },
+          {
+            "type": "text",
+            "name": "guide_name"
+          },
+          {
+            "type": "text",
+            "name": "source_name",
+            "nullable": true
+          },
+          {
+            "type": "json",
+            "name": "confirmed_streams"
+          },
+          {
+            "type": "bigInteger",
+            "name": "last_run_id"
+          },
+          {
+            "type": "timestamp",
+            "name": "last_seen_at"
+          },
+          {
+            "type": "timestamp",
+            "name": "missing_since",
+            "nullable": true
+          },
+          {
+            "type": "timestamps"
+          }
+        ],
+        "indexes": [
+          {
+            "type": "unique",
+            "columns": [
+              "extension_plugin_id",
+              "playlist_id",
+              "guide_epg_id",
+              "region",
+              "service_id"
+            ],
+            "name": "gl_service_identity_unique"
           }
         ]
       },
@@ -1469,6 +1556,7 @@
       "plugin_guidelink_alias_sets",
       "plugin_guidelink_aliases",
       "plugin_guidelink_quarantines",
+      "plugin_guidelink_service_identities",
       "plugin_guidelink_alerts"
     ],
     "directories": [

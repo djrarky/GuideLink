@@ -41,6 +41,7 @@ action's `GuideLinkServices` factory throughout the batch.
 | Apply channel policy | `GroupSyncService`, `ChannelWriter`, `ChannelQuarantineService` | Ensure destination groups exist, update metadata, then quarantine unconfirmed channels. |
 | Recover matches | `MatchedChannelRecoveryService`, `MatchedChannelMerge` | Restore merge eligibility, select primaries and rebuild native failovers for confirmed matches; then disable eligible provider groups. |
 | Hand off EPG mapping | `EpgMappingSetupService` | Configure the playlist-wide recurring native map and dispatch `MapPlaylistChannelsToEpg` after successful channel policy writes. Native jobs own channel selection, matching, association and completion. |
+| Observe service changes | `ServiceIdentityObserver`, `ServiceIdentityComparison` | Compare guide snapshots after playlist policy and native setup succeed. Report the existing matcher's decisions without modifying them. |
 | Schedule measurements | `StreamProbeService` | Plan confirmed live streams with missing or old dates. After success, optionally dispatch one native `ProbeChannelStreamsChunk` job. |
 | Report | `WritePlanBuilder::summary`, `RunResultRepository` | Persist decisions and plans, and return counts, errors and cancellation status. |
 
@@ -108,6 +109,36 @@ distinct link IDs because two held endpoints can share a link. Keep stable
 rebrands in alias data. A seasonal label or a number alone cannot establish
 continuity.
 
+### Service identity history
+
+`GuideMapService` reads the imported icon and original label alongside the
+numbered map. Preserve labels such as `5+1` separately from matching aliases.
+`SkyServiceIndex` reads the date from the first 128 bytes of the local
+XMLTV import and checks the companion file from the authorised guide URL.
+The action reuses the most recent response or failure for the same URL
+and import date. A new action can try again. Requests have short timeouts,
+no redirects and a 256 KiB response limit.
+
+`SkyServiceIds` checks the version 1 service rows against the imported TV
+map and labels. Leading-zero radio slots stay outside that map. Use one
+complete set of SIDs per observation. If the index cannot be used, extract
+IDs from the imported grabber logos. If two valid sources disagree, skip
+the observation. An incomplete set must never trigger apparent removals.
+
+`plugin_guidelink_service_identities` holds the last observation for each
+plugin, playlist, guide, region and Sky SID. The host installs it through
+the manifest. `created_at` records first sighting. Missing services keep
+their last names, position, confirmed stream snapshot and `last_seen_at`.
+Later sightings replace that snapshot. Detailed transitions follow the
+normal run retention policy in Results.
+
+The per-service snapshot includes only confirmed playlist channel IDs,
+a digest of their UUID and original provider identifiers, and the identity
+fields GuideLink has written for those bindings. Existing custom labels do
+not prove ownership. A change in provider key resets that evidence. Compare
+the previous fields against the pre-write decision state to detect intervening
+edits. A provider can reuse identifiers, so these counts are diagnostic only.
+
 ## Transactions And Partial Results
 
 A sync has several commit boundaries. It is not one transaction around the
@@ -122,6 +153,7 @@ whole playlist or batch.
 | Matched-channel recovery | One transaction for the selected playlist's confirmed matches and their native merge | Merge eligibility, primary flags and failover relationships roll back together on failure or cancellation. Earlier metadata/quarantine changes remain. |
 | Provider-group disablement | One transaction per batch of up to 250 groups | Completed batches remain; changed or ineligible groups are reported as failures. |
 | Native EPG setup | One transaction under the playlist lock, followed by native job dispatch | Metadata remains committed if setup or dispatch fails. A subsequent sync queues native mapping again. Completion and association failures are tracked by the native EPG map. |
+| Service observations | One transaction for change reports and the playlist's baseline, with a playlist lock for apply only | A failed observation preserves the baseline and logs a warning. Preview only saves reports. An older run cannot overwrite a newer baseline. |
 | Run results | One transaction per `RunResultRepository::replace` call, inserting buffers of 250 rows | A replacement rolls back as a unit. When called inside native-settings application, it also depends on the outer transaction. |
 
 Channel plans carry two before-states: identity/scope evidence and raw metadata

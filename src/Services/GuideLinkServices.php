@@ -17,6 +17,8 @@ class GuideLinkServices
 
     private ?GuideMapService $guides = null;
 
+    private ?ServiceIdentityObserver $identities = null;
+
     private ?ParsedSourceLoader $sources = null;
 
     private ?ChannelMatcher $matcher = null;
@@ -66,6 +68,11 @@ class GuideLinkServices
     public function streamProbes(): StreamProbeService
     {
         return new StreamProbeService;
+    }
+
+    public function serviceIdentities(): ServiceIdentityObserver
+    {
+        return $this->identities ??= new ServiceIdentityObserver;
     }
 
     public function countryRules(): CountryRulesRepository

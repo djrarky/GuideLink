@@ -556,6 +556,48 @@ and source coverage, before each fetch/retry, and after acquiring write locks.
 An already-running native host merge cannot be interrupted inside its own job;
 cancellation is checked before invoking it and again when it returns.
 
+### Sky service observations
+
+Sky UK website profiles can compare successive copies of a numbered guide
+from `sky_epg_grab`. Keep the existing `sky.xml` EPG URL. When the imported
+XMLTV file has a grabber timestamp, GuideLink requests `sky.services.json`
+from the same directory. This is a direct request with no retries or paid
+scraper credits. The grabber may refresh before M3U Editor imports the new
+guide. GuideLink checks the timestamp, region and full numbered TV lineup
+before using the JSON service IDs (SIDs).
+
+Older guides, URLs containing credentials or a query string, and missing,
+stale or invalid indexes use the SIDs in the imported Sky logo addresses.
+GuideLink never downloads the logos. The playlist's logo preference has no
+effect on this check. Look for `identity_source` in `service_identities` to
+see whether the observation used `sky.services.json` or `logo`.
+
+The first successful **Run Sync** with usable IDs records a baseline for the
+playlist, guide and region. **Preview Sync** reports differences from that
+baseline without advancing it. The run summary includes `service_identities`
+with the number of identified services, confirmed streams and changes.
+Search **Data → Results** for `service_identity` to inspect individual changes.
+
+| Decision | What changed |
+| --- | --- |
+| `renamed` | The same SID and number have a different guide label. |
+| `listing_changed` | The listing name changed while the guide label stayed the same. |
+| `moved` | A known service appears at a different number. |
+| `replaced` | Another SID occupies the former number and the old SID is absent. |
+| `added`, `missing`, `returned` | A service first appeared, disappeared or reappeared. |
+
+For example, if F1 becomes Darts, inspect the previous stream outcomes and
+review reasons in the result details. They show how many feeds still matched
+that SID and which matching rules prevented confirmation. A change in the
+provider identifier is counted separately. A SID describes the guide service.
+It cannot verify the content of an IPTV feed.
+
+These observations never assign aliases, change matching or release held
+streams. An import in progress, missing labels or an incomplete set of SIDs
+leave the previous baseline intact. A `conflict` means that an otherwise
+valid index and a recognised logo disagree on an ID. GuideLink preserves
+the baseline so you can check the guide pair before the next sync.
+
 ## Playlist Layout
 
 In **Data → Profiles → Channel handling**, **Manage playlist layout & imports** is on by default. The defaults keep group/channel order, disable

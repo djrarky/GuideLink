@@ -18,7 +18,7 @@ class GuideMapService
      * belong to the native EPG mapper and are not part of this contract.
      *
      * @param  array<string, mixed>  $payload
-     * @return array{epg: array{id: int, uuid: string, name: string}, map: array<int, string>, aliases: array<int, array<int, string>>}
+     * @return array{epg: array{id: int, uuid: string, name: string}, map: array<int, string>, aliases: array<int, array<int, string>>, icons: array<int, string>, labels: array<int, string>, importing: bool}
      */
     public function resolve(array $payload, PluginExecutionContext $context): array
     {
@@ -33,7 +33,7 @@ class GuideMapService
         }
 
         $epg = $this->epgOrFail($context, $epgId);
-        [$map, $aliases] = $this->mapForEpg($epg);
+        [$map, $aliases, $icons, $labels] = $this->mapForEpg($epg);
         if ($map === []) {
             throw new \RuntimeException('The selected Guide EPG has no usable channel-number-to-stream-ID mappings. Import a numbered guide before running GuideLink.');
         }
@@ -51,6 +51,9 @@ class GuideMapService
             ],
             'map' => $map,
             'aliases' => $aliases,
+            'icons' => $icons,
+            'labels' => $labels,
+            'importing' => (bool) $epg->processing,
         ];
     }
 
@@ -81,7 +84,7 @@ class GuideMapService
     }
 
     /**
-     * @return array{array<int, string>, array<int, array<int, string>>}
+     * @return array{array<int, string>, array<int, array<int, string>>, array<int, string>, array<int, string>}
      */
     private function mapForEpg(Epg $epg): array
     {
@@ -90,7 +93,7 @@ class GuideMapService
             ->orderBy('display_name')
             ->orderBy('channel_id')
             ->orderBy('id')
-            ->get(['channel_id', 'display_name', 'name', 'additional_display_names']);
+            ->get(['channel_id', 'display_name', 'name', 'additional_display_names', 'icon']);
         // Read current rows before reusing preparation; timestamps alone miss
         // same-second edits and imports that do not update the parent EPG.
         $inputs = [$epg->id, $channels->map(fn (EpgChannel $channel): array => $channel->getAttributes())->all()];
@@ -98,6 +101,8 @@ class GuideMapService
             return $this->preparedMap;
         }
         $map = [];
+        $icons = [];
+        $labels = [];
         $aliases = [];
         $streamIds = [];
         foreach ($channels as $channel) {
@@ -125,8 +130,13 @@ class GuideMapService
             }
 
             $map[$number] = $streamId;
+            $icons[$number] = (string) $channel->icon;
             $streamIds[$streamId] = $number;
             foreach ($names as $name) {
+                // "5+1" is a real guide label even though it is not a matching alias.
+                if ($name !== '' && $name !== (string) $number) {
+                    $labels[$number] ??= $name;
+                }
                 // Number-only display names identify the guide slot, not
                 // a channel alias (for example, "101" must not match a name).
                 if ($name !== '' && preg_match('/\p{L}/u', $name) === 1) {
@@ -139,7 +149,7 @@ class GuideMapService
         ksort($map);
         $this->mapInputs = $inputs;
 
-        return $this->preparedMap = [$map, $aliases];
+        return $this->preparedMap = [$map, $aliases, $icons, $labels];
     }
 
     /** @param array<int, string> $values */

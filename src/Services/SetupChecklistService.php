@@ -35,6 +35,7 @@ class SetupChecklistService
             ProfileRepository::ASSIGNMENTS_TABLE => Schema::hasTable(ProfileRepository::ASSIGNMENTS_TABLE),
             RunResultRepository::TABLE => Schema::hasTable(RunResultRepository::TABLE),
             ChannelQuarantineService::TABLE => Schema::hasTable(ChannelQuarantineService::TABLE),
+            ServiceIdentityObserver::TABLE => Schema::hasTable(ServiceIdentityObserver::TABLE),
             NativeAlertService::TABLE => Schema::hasTable(NativeAlertService::TABLE),
         ];
         $schemaReady = ! in_array(false, $tables, true);

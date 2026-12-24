@@ -331,10 +331,19 @@ class SyncPlaylistAction extends GuideLinkAction
             $data['stream_probes'] = ['status' => 'failed'];
         }
 
+        // Observe only completed plans. No observer output feeds back into sync.
+        // Skipped rows can mean another writer applied a value first. Do not
+        // attribute any new labels to GuideLink if ownership is uncertain.
+        $applied = ! $context->dryRun && $summary['writes']['channels_skipped'] === 0 ? $writePlan : [];
+        $data['service_identities'] = $this->services->serviceIdentities()->observe(
+            $playlist, $payload, $guide, $sourceEntries, $matchRows, $applied, $context, $runResults,
+        );
+
         $context->checkpoint(100, $context->dryRun ? 'Sync playlist preview completed.' : 'Sync playlist apply completed.', [
             'matching' => $summary['matching'],
             'writes' => $summary['writes'],
             'stream_probes' => $data['stream_probes'],
+            'service_identities' => $data['service_identities'],
             'run_results' => $resultDetails,
         ], log: true);
 
