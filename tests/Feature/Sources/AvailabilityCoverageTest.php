@@ -63,6 +63,42 @@ class AvailabilityCoverageTest extends PluginFeatureTestCase
         $this->assertArrayNotHasKey('review_reasons', $report['issues'][1]);
     }
 
+    public function test_regional_generic_fallback_requires_the_original_service_and_rechecks_health_for_each_pass(): void
+    {
+        $source = ['number' => 204, 'name' => 'Channel 4 +1', 'category' => 'Entertainment',
+            'aliases' => ['Channel 4 North +1'], 'regional_names' => ['Channel 4 North +1'],
+            'regional_base' => 'Channel 4 +1', 'stream_id' => '204.uk', 'guide_valid' => true];
+        $saved = ['channel' => 204, 'stream_id_custom' => '204.uk', 'title_custom' => 'Channel 4 +1',
+            'name_custom' => 'Channel 4 +1', 'last_scrubber_live' => true];
+        $generic = $this->channel(1, 'Channel 4 +1', false)->forceFill($saved);
+        $local = $this->channel(2, 'Channel 4 North +1', false)->forceFill([...$saved, 'last_scrubber_live' => false]);
+        $other = $this->channel(3, 'Channel 4 Scotland +1', true)->forceFill($saved);
+        $unknown = $this->channel(4, 'Channel 4 Mystery +1', true)->forceFill($saved);
+        $mixed = $this->channel(5, 'Channel 4 +1', true)->forceFill([...$saved, 'name' => 'Channel 4 London +1']);
+        $held = [1 => (object) []];
+        foreach ([[$generic, $local], [$local, $generic]] as $pair) {
+            [$rows] = $this->coverage([$source], [...$pair, $other, $unknown, $mixed], quarantined: $held);
+            $this->assertEqualsCanonicalizing([1, 2], $rows[0]['_confirmed_ids']);
+            $this->assertSame(3, $rows[0]['review_matches']);
+        }
+        foreach ([null, false] as $health) {
+            $generic->last_scrubber_live = $health;
+            [$rows] = $this->coverage([$source], [$generic, $other], quarantined: $held);
+            $this->assertSame([], $rows[0]['_confirmed_ids']);
+        }
+        $generic->last_scrubber_live = true;
+        $local->last_scrubber_live = true;
+        [$rows] = $this->coverage([$source], [$generic, $local, $other], quarantined: $held);
+        $this->assertSame([2], $rows[0]['_confirmed_ids']);
+        [$rows] = $this->coverage([$source], [$generic, $other], quarantined: $held);
+        $this->assertSame([1], $rows[0]['_confirmed_ids']);
+        $generic->stream_id = '104.uk';
+        $live = ['number' => 104, 'name' => 'Channel 4', 'category' => 'Entertainment',
+            'aliases' => [], 'stream_id' => '104.uk', 'guide_valid' => true];
+        [$rows] = $this->coverage([$source, $live], [$generic], quarantined: $held);
+        $this->assertSame([], $rows[0]['_confirmed_ids']);
+    }
+
     public function test_numbered_service_reviews_use_the_normalized_query_and_keep_timeshift_reasons(): void
     {
         $source = ['number' => 970, 'name' => 'BBC Red Button 1', 'category' => 'Other', 'aliases' => [], 'guide_valid' => true];

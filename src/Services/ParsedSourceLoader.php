@@ -23,7 +23,7 @@ use AppLocalPlugins\GuideLink\Support\UhdVariants;
  *     number: int, name: string, category: string, aliases: array<int, string>,
  *     stream_id?: string, guide_valid?: bool, guide_only?: bool, uhd?: bool,
  *     profile_aliases?: array<string, array<int, string>>, withheld_aliases?: list<string>,
- *     regional_names?: list<string>
+ *     regional_names?: list<string>, regional_base?: string
  * }
  * @phpstan-type PreparedSourceEntry SourceEntry&array{stream_id: string, guide_valid: bool}
  */
@@ -80,18 +80,18 @@ class ParsedSourceLoader
             $number = $entry['number'];
             $guideValid = isset($guideMap[$number]);
             $missingGuide += $guideValid ? 0 : 1;
-            $names = [];
+            $regional = [];
             if ($regionalNames && $guideValid && empty($entry['uhd'])
                 && ! in_array($entry['category'], $rules['regional_alternate_categories'], true)) {
-                $names = $regionalNames[$this->countryRules->lookupKey($entry['name'], $rules)] ?? [];
+                $regional = $regionalNames[$this->countryRules->lookupKey($entry['name'], $rules)] ?? [];
             }
 
             $entries[] = [
                 'number' => $number,
                 'name' => $entry['name'],
                 'category' => $entry['category'],
-                'aliases' => [...array_values($entry['aliases']), ...array_diff($names, [$entry['name']])],
-                ...($names !== [] ? ['regional_names' => $names] : []),
+                'aliases' => [...array_values($entry['aliases']), ...array_diff($regional['regional_names'] ?? [], [$entry['name']])],
+                ...$regional,
                 'stream_id' => $guideMap[$number] ?? (string) ($entry['stream_id'] ?? ''),
                 'guide_valid' => $guideValid,
                 ...(! empty($entry['uhd']) ? ['uhd' => true] : []),
@@ -113,7 +113,7 @@ class ParsedSourceLoader
         return $this->profileAliases->apply($entries, $payload, $context);
     }
 
-    /** @return array<string, list<string>> */
+    /** @return array<string, array{regional_base: string, regional_names: list<string>}> */
     private function regionalNames(array $metadata, array $rules): array
     {
         $names = [];
@@ -123,10 +123,17 @@ class ParsedSourceLoader
             $legacy = ! isset($metadata['region_fields']) && ! empty($rule['legacy_area']);
             $region = trim((string) ($legacy ? ($metadata['region_name'] ?? '') : ($metadata['region_fields'][$rule['field']] ?? '')));
             if ($region !== '' && strcasecmp($region, 'Network') !== 0) {
+                $labels = [];
+                foreach ($rule['labels'] as $label) {
+                    $labels[] = $label.' '.$region;
+                    // Providers may put the area before the timeshift, e.g. ITV1 Granada +1.
+                    if (preg_match('/^(.+) (\+\d+)$/D', $label, $parts)) {
+                        $labels[] = $parts[1].' '.$region.' '.$parts[2];
+                    }
+                }
                 // The main lineup may already include the selected region.
-                $labels = array_map(fn (string $label): string => $label.' '.$region, $rule['labels']);
                 foreach ([$service, ...$labels] as $name) {
-                    $names[$this->countryRules->lookupKey($name, $rules)] = $labels;
+                    $names[$this->countryRules->lookupKey($name, $rules)] = ['regional_base' => $service, 'regional_names' => $labels];
                 }
             }
         }

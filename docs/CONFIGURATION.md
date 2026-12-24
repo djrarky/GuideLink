@@ -176,19 +176,27 @@ selects BBC One North West. If the source does not identify a unique main feed,
 multiple regional candidates require review. Explicit regional names retain their
 own targets; channel-number ordering never chooses the winner.
 
-For BBC One and ITV1, GuideLink checks original provider names against the
-corresponding BBC or ITV column from the Sky region mapping. The lineup may
-already include the area in the channel name. In region 7 the local services
-are BBC One North West and ITV Granada. When a provider explicitly identifies
-the local feed for a service, generic streams for that service need review,
-including those marked 4K. A previous guide ID or edited title cannot establish
-the region. BBC Two, ITV1 +1 and separate regional slots keep their own matches.
+For BBC One, ITV1, ITV1 +1, Channel 4 and Channel 4 +1, GuideLink checks
+original provider names against each service's own column in the Sky region
+mapping. A previous guide ID or edited title cannot establish the region.
+While a local feed is available, generic streams for that service need
+review, even if they offer 4K. A stream labelled for another area cannot
+fill the local slot.
 
-With **Disable channels without a confirmed match** enabled, these review
-entries are quarantined and removed from backup links. A newly confirmed
-regional name can release a feed on a later sync. Losing the local feed alone
-does not release a hold. Providers with only generic names keep the existing
-lineup fallback. An explicitly conflicting recognised region still needs review.
+GuideLink treats the live and +1 feeds independently. In region 7, Channel 4
+North can take 104 while generic Channel 4 +1 takes 204. Either
+`Channel 4 North +1` or `Channel 4 +1 North` identifies the local +1 service.
+Likewise, ITV Granada on 103 can coexist with generic ITV1 +1 on 203.
+ITV1 +1 London has its own slot on 973.
+
+With **Disable channels without a confirmed match** enabled, review entries
+are quarantined and removed from backup links. If all local feeds disappear
+or fail their last health check, the next applied sync can use a generic
+feed on the same number. Its original labels must identify the unqualified
+service unambiguously. A previously quarantined generic feed also needs a
+successful health check on record. When a local feed recovers, the next
+applied sync prefers it again. This switch happens during sync, so a held
+generic feed cannot take over during playback.
 
 ## Scheduling
 

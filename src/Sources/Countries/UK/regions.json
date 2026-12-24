@@ -2,7 +2,10 @@
     "regional_alternate_categories": ["Regional"],
     "regional_services": {
         "BBC One": {"field": "bbc_one", "labels": ["BBC One"]},
-        "ITV1": {"field": "itv", "labels": ["ITV1", "ITV"], "legacy_area": true}
+        "ITV1": {"field": "itv", "labels": ["ITV1", "ITV"], "legacy_area": true},
+        "ITV1 +1": {"field": "itv_plus1", "labels": ["ITV1 +1", "ITV +1"]},
+        "Channel 4": {"field": "ch4", "labels": ["Channel 4"]},
+        "Channel 4 +1": {"field": "ch4_plus1", "labels": ["Channel 4 +1"]}
     },
     "region_directions": ["NORTH", "SOUTH", "EAST", "WEST"],
     "region_groups": {

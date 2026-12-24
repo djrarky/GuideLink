@@ -15,7 +15,32 @@ class RegionRefreshTest extends PluginFeatureTestCase
 {
     use RefreshDatabase;
 
-    public function test_bbc_one_region_comes_from_the_bbc_column_and_only_applies_to_the_main_service(): void
+    public function test_channel_four_and_its_timeshift_use_independent_fields_and_require_a_valid_main_slot(): void
+    {
+        [$context] = $this->context();
+        $loader = new ParsedSourceLoader(new SourceCacheService);
+        $region = (new RegionParser($this->reference()))->resolve(7);
+        $this->assertSame('North', $region['ch4']);
+        $this->assertSame('North', $region['ch4_plus1']);
+        $region['ch4_plus1'] = 'Midlands';
+        $snapshot = ['path' => 'fixture', 'metadata' => ['region_name' => 'Granada', 'region_fields' => $region], 'entries' => [
+            ['number' => 104, 'name' => 'Channel 4', 'category' => 'Entertainment', 'aliases' => []],
+            ['number' => 204, 'name' => 'Channel 4 +1', 'category' => 'Entertainment', 'aliases' => []],
+            ['number' => 974, 'name' => 'Channel 4', 'category' => 'Regional', 'aliases' => []],
+        ]];
+        $map = [104 => '104.uk', 204 => '204.uk', 974 => '974.uk'];
+        $load = fn (array $data, array $guide) => array_column($loader->entries([], $context, $guide, [], $data), 'regional_names', 'number');
+        $this->assertSame([
+            104 => ['Channel 4 North'],
+            204 => ['Channel 4 +1 Midlands', 'Channel 4 Midlands +1'],
+        ], $load($snapshot, $map));
+        unset($snapshot['metadata']['region_fields']['ch4_plus1']);
+        $this->assertSame([104 => ['Channel 4 North']], $load($snapshot, $map));
+        unset($map[104]);
+        $this->assertSame([], $load($snapshot, $map));
+    }
+
+    public function test_main_services_use_their_own_region_columns_and_leave_alternates_alone(): void
     {
         [$context] = $this->context();
         $loader = new ParsedSourceLoader(new SourceCacheService);
@@ -26,24 +51,38 @@ class RegionRefreshTest extends PluginFeatureTestCase
             ['number' => 103, 'name' => 'ITV1', 'category' => 'Entertainment', 'aliases' => []],
             ['number' => 203, 'name' => 'ITV1 +1', 'category' => 'Entertainment', 'aliases' => []],
             ['number' => 951, 'name' => 'BBC One London', 'category' => 'Regional', 'aliases' => []],
+            ['number' => 973, 'name' => 'ITV1 +1 London', 'category' => 'Regional', 'aliases' => []],
         ]];
-        $map = [101 => 'bbc.one', 102 => 'bbc.two', 103 => 'itv', 203 => 'itv.plus', 951 => 'bbc.london'];
+        $map = [101 => 'bbc.one', 102 => 'bbc.two', 103 => 'itv', 203 => 'itv.plus', 951 => 'bbc.london', 973 => 'itv.london.plus'];
         $load = fn (array $data) => array_column($loader->entries([], $context, $map, [], $data), 'regional_names', 'number');
-        $expected = [101 => ['BBC One North West'], 103 => ['ITV1 Granada', 'ITV Granada']];
+        $expected = [
+            101 => ['BBC One North West'],
+            103 => ['ITV1 Granada', 'ITV Granada'],
+            203 => ['ITV1 +1 Granada', 'ITV1 Granada +1', 'ITV +1 Granada', 'ITV Granada +1'],
+        ];
         $this->assertSame($expected, $load($snapshot));
         $snapshot['entries'][0]['name'] = 'BBC One NW';
+        // ITV1 and ITV1 +1 can carry different regional news.
+        $snapshot['metadata']['region_fields']['itv'] = 'Border';
+        $expected[103] = ['ITV1 Border', 'ITV Border'];
+        $snapshot['entries'][3]['name'] = 'ITV1 Granada +1';
         $this->assertSame($expected, $load($snapshot));
 
         // A bare alternate must never acquire the selected region.
         $snapshot['entries'][4]['name'] = 'BBC One';
+        $snapshot['entries'][5]['name'] = 'ITV1 +1';
         $this->assertSame($expected, $load($snapshot));
         $snapshot['entries'][0]['name'] = 'BBC One';
+        $snapshot['entries'][3]['name'] = 'ITV1 +1';
         foreach (['Network', ''] as $field) {
             $snapshot['metadata']['region_fields']['bbc_one'] = $field;
+            $snapshot['metadata']['region_fields']['itv_plus1'] = $field;
             $this->assertSame([103 => $expected[103]], $load($snapshot));
         }
-        unset($snapshot['metadata']['region_fields']);
+        unset($snapshot['metadata']['region_fields']['itv_plus1']);
         $this->assertSame([103 => $expected[103]], $load($snapshot));
+        unset($snapshot['metadata']['region_fields']);
+        $this->assertSame([103 => ['ITV1 Granada', 'ITV Granada']], $load($snapshot));
     }
 
     public function test_tv_channel_lists_summary_handles_wrapped_country_headings(): void

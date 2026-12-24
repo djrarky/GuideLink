@@ -49,9 +49,8 @@ class ChannelRepository
             $query->where('enabled', true);
         }
 
-        return $query->get($includeFailovers
-            ? [...ChannelAttributes::readColumns(), ...self::HEALTH_FIELDS]
-            : ChannelAttributes::readColumns());
+        // Sync and Check Channels must see the same scrubber result when choosing a regional fallback.
+        return $query->get([...ChannelAttributes::readColumns(), ...self::HEALTH_FIELDS]);
     }
 
     /**

@@ -112,9 +112,17 @@ continuity.
 
 For regional protection, `ParsedSourceLoader` looks up both the base service
 and its area-qualified name using the selected broadcaster's mapping column.
-The UK country pack permits older area-only snapshots for ITV1. BBC One needs
-the BBC column because the Sky area can use a different name. The shared
-`playlistMatches` pass checks original labels for both sync and reporting.
+The UK country pack permits older area-only snapshots for ITV1. BBC One,
+ITV1 +1, Channel 4 and Channel 4 +1 require their own fields. The +1 area can
+differ from the live area. Keep the timeshift in both label orders.
+
+`ChannelMatcher::playlistMatches()` passes confirmed main-service matches
+and original provider evidence to one `RegionalMatchPolicy` per playlist.
+Sync and Check Channels both load `last_scrubber_live`. As in native selection,
+only an explicit failure rules out a local primary. A disabled backup can
+still be healthy. Decide generic eligibility after seeing all local feeds
+for the number. Releasing a held generic feed requires an exact provider
+match and a positive health result. Leave primary ranking to the native merge.
 
 ### Failover reporting
 

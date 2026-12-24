@@ -725,6 +725,22 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertSame('bbc.london', $london->stream_id_custom);
         $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['planned']);
 
+        // The source name already includes the region. Both local feeds must
+        // fail before the held, healthy BBC 1 stream may take the main slot.
+        $local->forceFill(['last_scrubber_live' => false])->saveQuietly();
+        $this->sync($context, $playlist);
+        $this->assertTrue($raw->refresh()->enabled);
+        $this->assertFalse($generic->refresh()->enabled);
+        $raw->forceFill(['last_scrubber_live' => false])->saveQuietly();
+        $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['released']);
+        $this->assertTrue($generic->refresh()->enabled);
+        $this->assertSame(101, $generic->channel);
+        $this->assertSame(951, $london->refresh()->channel);
+        $local->refresh()->forceFill(['last_scrubber_live' => true])->saveQuietly();
+        $this->sync($context, $playlist);
+        $this->assertTrue($local->refresh()->enabled);
+        $this->assertFalse($generic->refresh()->enabled);
+
         $generic->forceFill(['name' => 'BBC 1 North West', 'title' => 'BBC 1 North West'])->saveQuietly();
         $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['released']);
         $this->assertTrue((bool) $generic->refresh()->can_merge);
@@ -776,6 +792,130 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertTrue((bool) $generic->refresh()->can_merge);
         $this->assertTrue($generic->enabled);
         $this->assertDatabaseHas('channel_failovers', ['channel_id' => $generic->id, 'channel_failover_id' => $local->id]);
+    }
+
+    public function test_itv_plus_one_keeps_the_generic_feed_until_a_local_timeshift_is_confirmed(): void
+    {
+        [$context, $playlist] = $this->configured(['disable_other_groups' => true]);
+        $settings = json_decode(DB::table(ProfileRepository::PROFILES_TABLE)->value('settings'), true);
+        foreach ([103 => 'ITV1 HD', 203 => 'ITV1+1', 973 => 'ITV1+1'] as $number => $name) {
+            EpgChannel::factory()->createQuietly([
+                'epg_id' => $settings['guide_epg_id'], 'user_id' => $context->user->id,
+                'channel_id' => $number.'.uk', 'name' => $name, 'display_name' => (string) $number,
+            ]);
+        }
+        $source = ['source_mode' => 'scraper_cache', 'min_channels' => 1, 'country' => 'uk',
+            'provider' => 'sky', 'provider_source' => 'tvchannellists', 'region' => '7'];
+        $this->settings($source);
+        $cache = new SourceCacheService;
+        $cache->writeLastGood($cache->config($source, []), [
+            ['number' => 103, 'name' => 'ITV1', 'category' => 'Entertainment', 'aliases' => []],
+            ['number' => 203, 'name' => 'ITV1 +1', 'category' => 'Entertainment', 'aliases' => []],
+            ['number' => 973, 'name' => 'ITV1 +1 London', 'category' => 'Regional', 'aliases' => []],
+        ], ['channel_count' => 3, 'region_fields' => ['itv' => 'Granada', 'itv_plus1' => 'Granada']]);
+
+        $live = $this->channel($playlist, ['name' => 'ITV Granada', 'title' => 'ITV Granada']);
+        $generic = $this->channel($playlist, [
+            'channel' => 203, 'stream_id_custom' => '203.uk', 'stream_id' => 'ITV1.uk',
+            'title_custom' => 'ITV1 +1', 'name_custom' => 'ITV1 +1',
+            'name' => 'UK: ITV 1 +1 ◉', 'title' => 'UK: ITV 1 +1 ◉', 'catchup' => '1',
+        ]);
+        $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['planned']);
+        $this->assertTrue($generic->refresh()->enabled);
+        $this->assertSame(203, $generic->channel);
+        $this->assertDatabaseMissing('channels', ['playlist_id' => $playlist->id, 'channel' => 973]);
+
+        $london = $this->channel($playlist, ['name' => 'ITV1 +1 London', 'title' => 'ITV1 +1 London']);
+        $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['planned']);
+        $this->assertTrue($generic->refresh()->enabled);
+        $this->assertSame(973, $london->refresh()->channel);
+
+        $local = $this->channel($playlist, ['name' => 'ITV +1 Granada', 'title' => 'ITV +1 Granada']);
+        $this->assertSame(1, $this->sync($this->previewContext($context), $playlist)->data['quarantine']['planned']);
+        $this->assertTrue($generic->refresh()->enabled);
+        $this->sync($context, $playlist);
+        $this->assertFalse($generic->refresh()->enabled);
+        $this->assertFalse((bool) $generic->can_merge);
+        foreach ([103 => $live, 203 => $local, 973 => $london] as $number => $feed) {
+            $this->assertTrue($feed->refresh()->enabled);
+            $this->assertSame($number.'.uk', $feed->stream_id_custom);
+        }
+        $this->assertDatabaseCount('channel_failovers', 0);
+
+        $generic->forceFill(['name' => 'ITV1 Granada +1', 'title' => 'ITV1 Granada +1'])->saveQuietly();
+        $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['released']);
+        $this->assertTrue((bool) $generic->refresh()->can_merge);
+    }
+
+    public function test_channel_four_switches_between_local_and_generic_on_the_same_slot_independently_of_plus_one(): void
+    {
+        [$context, $playlist] = $this->configured(['disable_other_groups' => true, 'auto_merge_prefer_catchup_as_primary' => true]);
+        $settings = json_decode(DB::table(ProfileRepository::PROFILES_TABLE)->value('settings'), true);
+        $entries = [];
+        foreach ([104 => 'Channel 4', 204 => 'Channel 4 +1'] as $number => $name) {
+            EpgChannel::factory()->createQuietly([
+                'epg_id' => $settings['guide_epg_id'], 'user_id' => $context->user->id,
+                'channel_id' => $number.'.uk', 'name' => $name, 'display_name' => (string) $number,
+            ]);
+            $entries[] = ['number' => $number, 'name' => $name, 'category' => 'Entertainment', 'aliases' => []];
+        }
+        $source = ['source_mode' => 'scraper_cache', 'min_channels' => 1, 'country' => 'uk',
+            'provider' => 'sky', 'provider_source' => 'tvchannellists', 'region' => '7'];
+        $this->settings($source);
+        $cache = new SourceCacheService;
+        $cache->writeLastGood($cache->config($source, []), $entries, [
+            'channel_count' => 2, 'region_name' => 'Granada', 'region_fields' => ['ch4' => 'North', 'ch4_plus1' => 'North'],
+        ]);
+        $feed = fn (int $number, string $name, bool $enabled = false) => $this->channel($playlist, [
+            'name' => $name, 'title' => $name, 'channel' => $number, 'stream_id_custom' => $number.'.uk',
+            'title_custom' => $number === 104 ? 'Channel 4' : 'Channel 4 +1',
+            'name_custom' => $number === 104 ? 'Channel 4' : 'Channel 4 +1',
+            'last_scrubber_live' => true, 'enabled' => $enabled, 'catchup' => '1',
+        ]);
+        $london = $feed(104, 'Channel 4 London', true);
+        $generic = $feed(104, 'Channel 4 4K');
+        $north = $feed(104, 'Channel 4 North');
+        $scotland = $feed(204, 'Channel 4 Scotland +1', true);
+        $southEast = $feed(204, 'Channel 4 South & East +1');
+        $plusOne = $feed(204, 'Channel 4 +1');
+        foreach ([[$london, $generic], [$london, $north], [$scotland, $southEast], [$scotland, $plusOne]] as [$primary, $backup]) {
+            ChannelFailover::create(['user_id' => $context->user->id, 'channel_id' => $primary->id, 'channel_failover_id' => $backup->id]);
+        }
+        $preview = $this->sync($this->previewContext($context), $playlist);
+        $this->assertSame(4, $preview->data['quarantine']['planned']);
+        $this->assertSame(4, $preview->data['quarantine']['failover_links_to_remove']);
+        $this->assertTrue($london->refresh()->enabled);
+        $this->assertTrue($scotland->refresh()->enabled);
+        $active = fn () => Channel::where('playlist_id', $playlist->id)->where('enabled', true)->orderBy('channel')->pluck('id')->all();
+        $this->sync($context, $playlist);
+        $this->assertSame([$north->id, $plusOne->id], $active());
+        $this->assertDatabaseCount('channel_failovers', 0);
+        foreach ([$london, $generic, $scotland, $southEast] as $held) {
+            $this->assertFalse((bool) $held->refresh()->can_merge);
+        }
+
+        // The failed local still identifies 104, but must not strand it without a primary.
+        $north->refresh()->forceFill(['last_scrubber_live' => false])->saveQuietly();
+        $this->assertSame(1, $this->sync($this->previewContext($context), $playlist)->data['quarantine']['planned']);
+        $this->assertSame([$north->id, $plusOne->id], $active());
+        $this->assertSame(1, $this->sync($context, $playlist)->data['quarantine']['result']['released']);
+        $this->assertSame([$generic->id, $plusOne->id], $active());
+        $this->assertSame('104.uk', $generic->refresh()->stream_id_custom);
+        $this->assertSame(0, $this->sync($context, $playlist)->data['quarantine']['planned']);
+
+        $north->refresh()->forceFill(['last_scrubber_live' => true])->saveQuietly();
+        $localPlusOne = $feed(204, 'Channel 4 North +1');
+        $this->sync($context, $playlist);
+        SyncListener::getMergeJob($playlist->fresh())->handle();
+        $this->assertSame([$north->id, $localPlusOne->id], $active());
+        $this->assertDatabaseCount('channel_failovers', 0);
+        $this->assertFalse((bool) $generic->refresh()->can_merge);
+        $this->assertFalse((bool) $plusOne->refresh()->can_merge);
+        $localPlusOne->delete();
+        $this->sync($context, $playlist);
+        $this->assertSame([$north->id, $plusOne->id], $active());
+        $this->assertSame('204.uk', $plusOne->refresh()->stream_id_custom);
+        Http::assertNothingSent();
     }
 
     public function test_needs_review_channels_are_quarantined_without_changing_their_matching_decision(): void

@@ -318,10 +318,14 @@ review. This rule never picks the lowest channel number.
 
 For services published under a generic name, `regional_services` in
 `regions.json` can associate that name with a source region field and provider
-label prefixes. The UK ITV1 rule uses `itv` from the selected regional row.
-The cache stores that row alongside the lineup. Older caches use the area
-name to form candidate labels until the next refresh. Both sync and coverage
-check original labels through `ChannelMatcher::playlistMatches()`. Keep
+label prefixes. The UK rules read `bbc_one`, `itv`, `itv_plus1`, `ch4` and
+`ch4_plus1` from the selected regional row cached alongside the lineup.
+Use the generic service name as the rule key, even when the lineup includes
+the area. This key identifies a generic fallback. For labels ending
+in a separate `+1` token, the area can appear before or after that token.
+Only rules with `legacy_area` use the area name in older caches that lack
+the regional row. Both sync and coverage use `RegionalMatchPolicy` through
+`ChannelMatcher::playlistMatches()`. Keep
 timeshifts separate and omit a rule if the field is not service-specific.
 
 Example region aliases:

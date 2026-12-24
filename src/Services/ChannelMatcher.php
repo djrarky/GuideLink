@@ -133,7 +133,7 @@ class ChannelMatcher
 
     /**
      * Sync and coverage must agree on which feeds can represent a local service.
-     * Delay only generic regional candidates until all their peers have been seen.
+     * Collect only confirmed regional candidates until all their peers have been seen.
      *
      * @param  Collection<int, Channel>  $channels
      * @param  list<SourceEntry>  $sourceEntries
@@ -153,7 +153,7 @@ class ChannelMatcher
         RunProgress::checkCancellation($context);
         $index = $this->sourceIndex($sourceEntries, $rules, $thresholds);
         $total = $channels->count();
-        $local = $pending = [];
+        $regional = new RegionalMatchPolicy($this->countryRules, $rules);
         foreach ($channels->values() as $i => $channel) {
             if (RunProgress::shouldHeartbeat($i, $total, every: $coverage ? 25 : 50)) {
                 $message = $coverage ? 'Checking source coverage: ' : 'Matching channels: processing ';
@@ -162,36 +162,20 @@ class ChannelMatcher
                 ]);
                 RunProgress::checkCancellation($context);
             }
-            $result = $this->match($channel, $index, $thresholds, isset($quarantined[$channel->id]), $identities);
-            $source = $result['source'];
-            if (empty($source['regional_names']) || ! MatchDecision::isConfirmed($result['decision'])) {
-                yield [$channel, $result];
+            $held = isset($quarantined[$channel->id]);
+            $result = $this->match($channel, $index, $thresholds, $held, $identities);
+            if (! empty($result['source']['regional_names']) && MatchDecision::isConfirmed($result['decision'])) {
+                $keys = $this->providerKeys($channel, $index);
+                $position = $this->providerPosition($channel, $keys, $index, allowRegionalBase: true);
+                $regional->add($channel, $result, $keys, $position, $held);
 
                 continue;
-            }
-            $keys = $this->providerKeys($channel, $index);
-            $names = array_map(fn (string $name): string => $this->countryRules->lookupKey($name, $rules), $source['regional_names']);
-            $unverified = array_filter($keys, fn (string $key): bool => ! in_array(CountryRulesRepository::compactKey($key), $names, true));
-            if ($keys !== [] && $unverified === [] && $this->providerPosition($channel, $keys, $index) === $source['number']) {
-                $local[$source['number']] = true;
-                yield [$channel, $result];
-
-                continue;
-            }
-            $otherRegion = array_filter($unverified, fn (string $key): bool => $this->withoutRegion($key, $index['region_pattern']) !== null);
-            $pending[] = [$channel, $result, $otherRegion !== []];
-        }
-
-        foreach ($pending as [$channel, $result, $otherRegion]) {
-            $source = $result['source'];
-            // A generic-only provider keeps the existing lineup fallback.
-            // Losing a local feed cannot itself release an existing hold.
-            if ($otherRegion || isset($local[$source['number']]) || isset($quarantined[$channel->id])) {
-                $result['decision'] = 'needs_review';
-                $result['exclusion_reason'] = 'region_unverified';
-                $result['review_reason'] = 'Original provider labels do not confirm '.$source['regional_names'][0].'.';
             }
             yield [$channel, $result];
+        }
+
+        foreach ($regional->decisions() as $decision) {
+            yield $decision;
         }
     }
 
@@ -226,6 +210,7 @@ class ChannelMatcher
             'by_profile_compact' => [],
             'profile_keys' => [],
             'by_regional_alias' => [],
+            'by_regional_base' => [],
             'by_compact' => [],
             'by_label' => [],
             'by_initials' => [],
@@ -281,6 +266,12 @@ class ChannelMatcher
             }
 
             $this->indexValue($index, 'by_name', $nameKey, $source);
+            if (isset($source['regional_base'])) {
+                // A main listing such as BBC One North West may omit the bare service
+                // from its aliases. Keep that evidence separate from ordinary matching.
+                $base = $this->countryRules->lookupKey($source['regional_base'], $rules);
+                $index['by_regional_base'][$base][$number] = $source;
+            }
 
             foreach (array_keys($source['profile_aliases'] ?? []) as $key) {
                 $index['by_profile_alias'][$key][$number] = $source;
@@ -381,7 +372,8 @@ class ChannelMatcher
         // loses its name. Absence of a contradiction is insufficient for release.
         if ($quarantined && $this->hasStoredLabels($channel) && MatchDecision::isConfirmed($result['decision'])) {
             $keys = $this->providerKeys($channel, $sourceIndex);
-            if ($keys === [] || $this->providerPosition($channel, $keys, $sourceIndex) !== (int) $source['number']) {
+            $position = $this->providerPosition($channel, $keys, $sourceIndex, allowRegionalBase: isset($source['regional_base']));
+            if ($keys === [] || $position !== (int) $source['number']) {
                 $result['decision'] = 'needs_review';
                 $result['exclusion_reason'] = 'awaiting_provider';
                 $result['review_reason'] = 'Waiting for the original provider to confirm the guide position before releasing quarantine.';
@@ -566,12 +558,15 @@ class ChannelMatcher
     }
 
     /** Consider only independent, unambiguous provider evidence. Never trust custom fields here. */
-    private function providerPosition(Channel $channel, array $providerKeys, array $index): ?int
+    private function providerPosition(Channel $channel, array $providerKeys, array $index, bool $allowRegionalBase = false): ?int
     {
         $id = (string) $channel->stream_id;
         $target = $index['by_stream_id'][$id] ?? $index['guide_only']['by_stream_id'][$id] ?? null;
         foreach ($providerKeys as $key) {
             $hits = $this->providerHits($key, $index);
+            if ($allowRegionalBase && $hits === []) {
+                $hits = $this->lookup([$key], $index, 'by_regional_base');
+            }
             if (count($hits) !== 1 || isset($index['withheld_aliases'][CountryRulesRepository::compactKey($key)])) {
                 return null;
             }
@@ -788,7 +783,7 @@ class ChannelMatcher
         foreach ($keys as $key) {
             $lookup = match ($bucket) {
                 'by_label' => preg_match('/^\p{Nd}+$/u', $key) === 1 ? '' : $this->labelKey($key, $index['rules']['label_pattern'] ?? '~(?!)~'),
-                'by_compact', 'by_profile_compact', 'by_initials', 'by_regional_alias' => CountryRulesRepository::compactKey($key),
+                'by_compact', 'by_profile_compact', 'by_initials', 'by_regional_alias', 'by_regional_base' => CountryRulesRepository::compactKey($key),
                 default => $key,
             };
             if ($lookup === '') {
