@@ -16,9 +16,17 @@ final class SourceSettings
         $source = strtolower(Options::string($payload, $settings, 'provider_source', ProfileDefaults::string('provider_source')));
         $region = Options::string($payload, $settings, 'region', ProfileDefaults::string('region'));
 
+        $country = self::country(Options::string($payload, $settings, 'country', $defaultCountry), $defaultCountry);
+        $provider = $provider !== '' ? $provider : ProfileDefaults::string('provider');
+
+        // Upgrade the retired Sky UK setting before selecting a cache path.
+        if ($country === 'uk' && $provider === 'sky' && $source === 'viewersvault') {
+            $source = 'tvchannellists';
+        }
+
         return [
-            'country' => self::country(Options::string($payload, $settings, 'country', $defaultCountry), $defaultCountry),
-            'provider' => $provider !== '' ? $provider : ProfileDefaults::string('provider'),
+            'country' => $country,
+            'provider' => $provider,
             'provider_source' => $source !== '' ? $source : ProfileDefaults::string('provider_source'),
             'region' => $region !== '' ? $region : ProfileDefaults::string('region'),
         ];

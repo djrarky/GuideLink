@@ -13,25 +13,25 @@ abstract class AbstractChannelSource implements ChannelSource
 
     protected readonly ChannelPostProcessor $postProcessor;
 
-    public function __construct(
-        protected readonly CountryRulesRepository $countryRules,
-        protected readonly HtmlTable $html = new HtmlTable,
-        protected readonly RegionRules $regions = new RegionRules,
-        ?ChannelNameExtractor $names = null,
-        ?ChannelPostProcessor $postProcessor = null,
-    ) {
-        $this->names = $names ?? new ChannelNameExtractor($this->html);
-        $this->postProcessor = $postProcessor ?? new ChannelPostProcessor($this->html, $this->countryRules);
+    private readonly string $checksum;
+
+    protected readonly HtmlTable $html;
+
+    protected readonly RegionRules $regions;
+
+    public function __construct(protected readonly CountryRulesRepository $countryRules, string $body)
+    {
+        // Preserve the existing single-feed checksum format (empty region body).
+        $this->checksum = hash('sha256', "\0".$body);
+        $this->html = new HtmlTable;
+        $this->regions = new RegionRules;
+        $this->names = new ChannelNameExtractor($this->html);
+        $this->postProcessor = new ChannelPostProcessor($this->countryRules);
     }
 
-    public function definition(): array
+    public function checksum(): string
     {
-        return [
-            'url' => static::CHANNEL_URL,
-            'format' => 'html',
-            'region_url' => static::REGION_URL,
-            'region_format' => 'html',
-        ];
+        return $this->checksum;
     }
 
     /**
@@ -84,85 +84,6 @@ abstract class AbstractChannelSource implements ChannelSource
         }
     }
 
-    protected function extractNumber(string $text, array $tokens = []): ?int
-    {
-        if (preg_match('/(\d{2,4})(.*)/', $text, $matches) !== 1) {
-            return null;
-        }
-
-        $number = (int) $matches[1];
-        if ($number < 100 || $number > 999) {
-            return null;
-        }
-
-        $annotation = strtolower(trim((string) ($matches[2] ?? '')));
-        if (preg_match('/\p{L}/u', $annotation) !== 1 || $tokens === []) {
-            return $number;
-        }
-
-        foreach ($tokens as $token) {
-            if (str_contains($annotation, strtolower($token))) {
-                return $number;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @param  array<int, DOMElement>  $cells
-     * @param  array<int, string>  $tokens
-     */
-    protected function rowNumber(array $cells, int $numberColumn, array $tokens = []): ?int
-    {
-        $cell = $numberColumn > 0 && isset($cells[$numberColumn]) ? $cells[$numberColumn] : ($cells[0] ?? null);
-
-        return $cell ? $this->extractNumber($this->html->text($cell), $tokens) : null;
-    }
-
-    /**
-     * @param  array<int, DOMElement>  $cells
-     * @param  array<int, string>  $tokens
-     */
-    protected function continuationNumber(array $cells, int $numberColumn, array $tokens): ?int
-    {
-        if ($numberColumn > 0 && count($cells) >= 2) {
-            $first = $this->extractNumber($this->html->text($cells[0]), $tokens);
-            $second = $this->extractNumber($this->html->text($cells[1]), $tokens);
-
-            if ($first !== null && $second !== null) {
-                return $this->hasAnnotation($cells[0]) && ! $this->hasAnnotation($cells[1]) ? $first : $second;
-            }
-
-            if ($first !== null) {
-                return $first;
-            }
-
-            if ($second !== null && ($this->hasRowspan($cells[1]) || $this->hasAnnotation($cells[1]))) {
-                return $second;
-            }
-
-            return null;
-        }
-
-        return isset($cells[0]) ? $this->extractNumber($this->html->text($cells[0]), $tokens) : null;
-    }
-
-    /**
-     * @param  array<int, DOMElement>  $cells
-     */
-    protected function regionalExclusion(array $cells, int $nameColumn): string
-    {
-        foreach (array_slice($cells, 0, max($nameColumn, 0)) as $cell) {
-            $text = strtolower($this->html->text($cell));
-            if (str_starts_with($text, 'excl.')) {
-                return trim(substr($text, 5));
-            }
-        }
-
-        return '';
-    }
-
     /**
      * @param  array<string, mixed>  $rules
      */
@@ -198,16 +119,6 @@ abstract class AbstractChannelSource implements ChannelSource
         );
 
         return array_intersect($values, $regionValues) !== [];
-    }
-
-    protected function hasRowspan(DOMElement $cell): bool
-    {
-        return (int) ($cell->getAttribute('rowspan') ?: 1) > 1;
-    }
-
-    protected function hasAnnotation(DOMElement $cell): bool
-    {
-        return str_contains($this->html->text($cell), '(');
     }
 
     protected function entry(int $number, string $name, string $category, array $aliases = []): array

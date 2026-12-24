@@ -125,6 +125,7 @@ class SetupChecklistSafetyTest extends PluginFeatureTestCase
 
     private function action(SourceRefreshService $refresh): SetupChecklistAction
     {
+        $refresh->shouldReceive('forBatch')->once()->andReturnSelf();
         $services = Mockery::mock(GuideLinkServices::class)->makePartial();
         $services->shouldReceive('sourceRefresh')->andReturn($refresh);
 

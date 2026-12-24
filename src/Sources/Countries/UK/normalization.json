@@ -29,6 +29,14 @@
     ],
     "canonical_subs": [
         {
+            "pattern": "^SKYSP\\s*(DARTS|F1)$",
+            "replace": "SKY SPORTS \\1"
+        },
+        {
+            "pattern": "^SKYSP\\s*(?:ME|MAINEV)$",
+            "replace": "SKY SPORTS MAIN EVENT"
+        },
+        {
             "pattern": "\\bJR\\b",
             "replace": "JUNIOR"
         },

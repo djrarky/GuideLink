@@ -3,26 +3,19 @@
 namespace AppLocalPlugins\GuideLink\Sources;
 
 use AppLocalPlugins\GuideLink\Sources\Contracts\ChannelSource;
-use AppLocalPlugins\GuideLink\Sources\Contracts\ProviderSource;
-use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\SkyUKSource;
 use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Sources\TvChannelListsSource;
-use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Sources\ViewersVaultSource;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
+use Closure;
 
 class SourceRegistry
 {
     /**
-     * @var array<string, array{label: string, adapter: class-string<ProviderSource>, sources: array<string, array{label: string, source: class-string<ChannelSource>}>}>
+     * @var array<string, array{label: string, sources: array<string, array{label: string, source: class-string<ChannelSource>}>}>
      */
     private const PROVIDERS = [
         'sky' => [
             'label' => 'Sky',
-            'adapter' => SkyUKSource::class,
             'sources' => [
-                'viewersvault' => [
-                    'label' => 'ViewersVault',
-                    'source' => ViewersVaultSource::class,
-                ],
                 'tvchannellists' => [
                     'label' => 'TV Channel Lists',
                     'source' => TvChannelListsSource::class,
@@ -31,10 +24,14 @@ class SourceRegistry
         ],
     ];
 
-    public function __construct(private readonly CountryRulesRepository $countryRules) {}
+    /** @param Closure(string, string): string $fetch */
+    public function __construct(
+        private readonly CountryRulesRepository $countryRules,
+        private readonly Closure $fetch,
+    ) {}
 
     /**
-     * @return array<string, array{label: string, adapter: class-string<ProviderSource>, sources: array<string, array{label: string, source: class-string<ChannelSource>}>}>
+     * @return array<string, array{label: string, sources: array<string, array{label: string, source: class-string<ChannelSource>}>}>
      */
     public static function definitions(): array
     {
@@ -141,34 +138,17 @@ class SourceRegistry
         return in_array(strtolower($country), $countries, true);
     }
 
-    public function provider(string $provider): ProviderSource
-    {
-        $definition = self::providerDefinition($provider);
-        $class = $definition['adapter'];
-        $adapter = new $class($this);
-
-        if (! $adapter instanceof ProviderSource) {
-            throw new \RuntimeException("Source provider adapter [{$class}] must implement ProviderSource.");
-        }
-
-        return $adapter;
-    }
-
     public function source(string $provider, string $sourceName): ChannelSource
     {
-        $definition = self::sourceDefinition($provider, $sourceName);
-        $class = $definition['source'];
-        $source = new $class($this->countryRules);
+        $class = self::sourceDefinition($provider, $sourceName)['source'];
+        $feed = $class::definition();
+        $body = ($this->fetch)($feed['url'], $feed['format']);
 
-        if (! $source instanceof ChannelSource) {
-            throw new \RuntimeException("Channel source [{$class}] must implement ChannelSource.");
-        }
-
-        return $source;
+        return new $class($this->countryRules, $body);
     }
 
     /**
-     * @return array{label: string, adapter: class-string<ProviderSource>, sources: array<string, array{label: string, source: class-string<ChannelSource>}>}
+     * @return array{label: string, sources: array<string, array{label: string, source: class-string<ChannelSource>}>}
      */
     private static function providerDefinition(string $provider): array
     {

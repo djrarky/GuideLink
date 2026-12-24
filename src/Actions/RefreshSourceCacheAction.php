@@ -29,7 +29,7 @@ class RefreshSourceCacheAction extends GuideLinkAction
         $context->checkpoint(5, 'Preparing source cache refresh.', log: true);
 
         if (Options::bool($payload, [], 'profile_sources', true)) {
-            return $this->handleProfiles($payload, $context, $refresh);
+            return $this->handleProfiles($payload, $context, $refresh->forBatch());
         }
 
         $result = $refresh->refresh($payload, $context);

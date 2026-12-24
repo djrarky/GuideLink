@@ -8,15 +8,12 @@ use App\Models\Channel;
 use AppLocalPlugins\GuideLink\Scrapers\Backends\DirectHttpScraper;
 use AppLocalPlugins\GuideLink\Services\SourceCacheService;
 use AppLocalPlugins\GuideLink\Services\SourceRefreshService;
-use AppLocalPlugins\GuideLink\Sources\Contracts\ProviderSource;
-use AppLocalPlugins\GuideLink\Sources\SourceRegistry;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
-use Mockery;
 
 class SourceCacheSafetyTest extends PluginFeatureTestCase
 {
@@ -29,7 +26,7 @@ class SourceCacheSafetyTest extends PluginFeatureTestCase
         Http::fake(['*' => Http::response('unavailable', 503)]);
         [$context] = $this->context();
         $cache = new SourceCacheService;
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault']);
+        $config = $this->cacheConfig(['provider_source' => 'tvchannellists']);
         $cache->writeLastGood($config, $this->entries(), ['fetched_at' => now()->toIso8601String()]);
         $strict = [...$config, 'min_channels' => 200];
         $this->assertFalse($cache->isFresh($strict));
@@ -54,7 +51,7 @@ class SourceCacheSafetyTest extends PluginFeatureTestCase
         Bus::fake();
         Http::preventStrayRequests();
         [$context, $playlist] = $this->context(applyPluginSchema: true, dryRun: false);
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault']);
+        $config = $this->cacheConfig(['provider_source' => 'tvchannellists']);
         (new SourceCacheService)->writeLastGood($config, $this->entries(), []);
         $this->assignProfile($context, $playlist, [
             ...$config, 'source_mode' => 'scraper_cache', 'min_channels' => 200,
@@ -116,23 +113,17 @@ class SourceCacheSafetyTest extends PluginFeatureTestCase
     {
         Storage::fake('local');
         Http::preventStrayRequests();
-        Http::fake(['*' => Http::response('older fetched page', 200)]);
         [$context] = $this->context();
         $cache = new SourceCacheService;
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'force_refresh' => true]);
+        $config = $this->cacheConfig(['provider_source' => 'tvchannellists', 'region' => '7', 'force_refresh' => true]);
         $latest = [['number' => 101, 'name' => 'Newer channel listing', 'category' => 'Entertainment', 'aliases' => []]];
-        $provider = Mockery::mock(ProviderSource::class);
-        $provider->shouldReceive('definition')->twice()->andReturn(['url' => 'https://example.invalid/source', 'format' => 'html']);
-        $provider->shouldReceive('resolveRegion')->once()->andReturn(['name' => 'Test']);
-        $provider->shouldReceive('parseChannels')->once()->andReturnUsing(function () use ($cache, $config, $latest) {
-            // Another worker completes after this fetch began but before it saves.
+        Http::fake(function () use ($cache, $config, $latest) {
+            // Another worker finishes before the original request returns.
             $cache->writeLastGood($config, $latest, ['fetched_at' => now()->toIso8601String()]);
 
-            return $this->entries();
+            return Http::response(file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/TvChannelLists/basic.json'));
         });
-        $sources = Mockery::mock(SourceRegistry::class);
-        $sources->shouldReceive('provider')->once()->andReturn($provider);
-        $result = (new SourceRefreshService(new CountryRulesRepository, $cache, sources: $sources))->refresh($config, $context);
+        $result = (new SourceRefreshService(new CountryRulesRepository, $cache))->refresh($config, $context);
         $this->assertSame($latest, $cache->readLastGood($config)['entries']);
         $this->assertSame($latest, $result['entries']);
         $this->assertTrue($result['summary']['source']['from_cache']);

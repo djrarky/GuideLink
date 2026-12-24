@@ -46,14 +46,10 @@ class ChannelSourceFixtureTest extends PluginFeatureTestCase
         $fixtures = $validator->cases();
         $this->assertNotSame([], $fixtures, 'At least one channel source fixture is expected.');
 
-        $registry = new SourceRegistry($this->countries);
         foreach ($fixtures as $fixture) {
+            $registry = new SourceRegistry($this->countries, fn (): string => $this->readFile($fixture['html']));
             $source = $registry->source($fixture['provider'], $fixture['source']);
-            $actual = $source->parseChannels(
-                $this->readFile($fixture['html']),
-                $this->regionFor($fixture),
-                $this->countries->resolve(['country' => $fixture['country']], []),
-            );
+            $actual = $source->channelsForRegion($this->regionFor($fixture)['num'] ?? 1);
 
             $this->assertSame($this->expectedRows($fixture['expected']), $actual, $fixture['label']);
         }

@@ -11,7 +11,7 @@ final class ProfileDefaults
     private const DEFINITIONS = [
         'country' => ['default' => 'uk', 'manifest' => true],
         'provider' => ['default' => 'sky', 'manifest' => true],
-        'provider_source' => ['default' => 'viewersvault', 'manifest' => true],
+        'provider_source' => ['default' => 'tvchannellists', 'manifest' => true],
         'region' => ['default' => '1', 'manifest' => true],
         'source_mode' => ['default' => self::SOURCE_MODE_SCRAPER_CACHE, 'manifest' => true],
         'scraping_api' => ['default' => 'direct_http', 'manifest' => true],

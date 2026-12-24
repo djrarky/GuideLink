@@ -5,7 +5,6 @@ namespace AppLocalPlugins\GuideLink\Support;
 use AppLocalPlugins\GuideLink\Scrapers\Contracts\ScraperClient;
 use AppLocalPlugins\GuideLink\Scrapers\ScraperRegistry;
 use AppLocalPlugins\GuideLink\Sources\Contracts\ChannelSource;
-use AppLocalPlugins\GuideLink\Sources\Contracts\ProviderSource;
 use AppLocalPlugins\GuideLink\Sources\CountrySourceSupport;
 use AppLocalPlugins\GuideLink\Sources\SourceRegistry;
 use Throwable;
@@ -39,20 +38,7 @@ final class RegistryContractValidator
             $countryOptions = [];
         }
 
-        $sourceRegistry = new SourceRegistry(new CountryRulesRepository);
-
         foreach (SourceRegistry::definitions() as $provider => $definition) {
-            $adapterClass = $definition['adapter'] ?? null;
-            if (! is_string($adapterClass) || ! class_exists($adapterClass) || ! is_a($adapterClass, ProviderSource::class, true)) {
-                $errors[] = "Source provider {$provider} must point to a ProviderSource adapter.";
-            } else {
-                try {
-                    $sourceRegistry->provider($provider);
-                } catch (Throwable $exception) {
-                    $errors[] = "Source provider {$provider} could not be constructed: {$exception->getMessage()}";
-                }
-            }
-
             $providerCountries = SourceRegistry::providerCountries($provider);
             if ($providerCountries === []) {
                 $errors[] = "Source provider {$provider} must be supported by at least one country provider pack.";
@@ -70,9 +56,12 @@ final class RegistryContractValidator
                     $errors[] = "Source registry entry {$provider}/{$source} must point to a ChannelSource class: {$class}";
                 } else {
                     try {
-                        $sourceRegistry->source($provider, $source);
+                        $feed = $class::definition();
+                        if (empty($feed['url']) || empty($feed['format'])) {
+                            $errors[] = "Source registry entry {$provider}/{$source} needs a URL and format.";
+                        }
                     } catch (Throwable $exception) {
-                        $errors[] = "Source registry entry {$provider}/{$source} could not be constructed: {$exception->getMessage()}";
+                        $errors[] = "Source registry entry {$provider}/{$source} has an invalid definition: {$exception->getMessage()}";
                     }
                 }
 

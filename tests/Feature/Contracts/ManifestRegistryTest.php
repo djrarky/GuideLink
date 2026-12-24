@@ -140,7 +140,6 @@ class ManifestRegistryTest extends PluginFeatureTestCase
         $this->assertSame(['uk' => 'UK / Ireland'], $plugin->selectOptions(DynamicOptionProviders::COUNTRIES, $skyContext));
         $this->assertSame(['sky' => 'Sky'], $plugin->selectOptions(DynamicOptionProviders::PROVIDERS, $skyContext));
         $this->assertSame([
-            'viewersvault' => 'ViewersVault',
             'tvchannellists' => 'TV Channel Lists',
         ], $plugin->selectOptions(DynamicOptionProviders::SOURCES, $skyContext));
 
@@ -182,7 +181,7 @@ class ManifestRegistryTest extends PluginFeatureTestCase
         try {
             File::makeDirectory($providerDirectory, 0777, true);
             File::put($countryDirectory.'/country.json', '{"key":"us","name":"United States"}');
-            File::put($providerDirectory.'/provider.json', '{"provider":"sky","label":"Sky USA","sources":["viewersvault"]}');
+            File::put($providerDirectory.'/provider.json', '{"provider":"sky","label":"Sky USA","sources":["tvchannellists"]}');
 
             $this->assertSame([], $this->countryPackErrors($root));
 

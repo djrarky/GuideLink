@@ -1,0 +1,32 @@
+{
+  "query": {
+    "pages": [
+      {
+        "title": "Additional information for List of channels on Sky (UK and Ireland)",
+        "revisions": [
+          {
+            "slots": {
+              "main": {
+                "contentmodel": "wikitext",
+                "content": "==Region mapping==\n===England===\n{|class=\"wikitable\"\n!Region #\n!!Sky+ app region name\n!!BBC One HD\n!!BBC Two HD\n!!ITV1 HD\n|-\n|1\n|London\n|London\n|rowspan=\"2\"|Network\n|London\n|-\n|7\n|Granada<br>[[File:Flag.png|46px]]\n|North West\n|Granada\n|}\n===Ireland===\n{|class=\"wikitable\"\n!Region #\n!!Sky+ app region name\n!!BBC One HD\n|-\n|50\n|Republic of Ireland\n|Northern Ireland\n|}"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "title": "List of channels on Sky Q (United Kingdom & Ireland)",
+        "revisions": [
+          {
+            "slots": {
+              "main": {
+                "contentmodel": "wikitext",
+                "content": "== Channels on electronic programme guide ==\n===Entertainment & Documentaries===\n{|class=\"wikitable sortable\"\n! colspan=\"3\"|EPG\n! rowspan=\"2\"|Logo\n! rowspan=\"2\"|Channel name\n|-\n!UK\n!Region\n!Ire\n|-\n|168\n|CI\n|rowspan=\"2\"|169\n|rowspan=\"2\"|\n|rowspan=\"2\"|Nature Test {{Res|HD}}\n|-\n|169\n|UK excl CI\n|-\n|829\n|\n|\n|\n|Nature Test {{Res|SD}}\n|-\n|199\n|\n|\n|\n|Local Test {{Res|+1}}\n|}\n===Movies===\n{|class=\"wikitable sortable\"\n!UK\n!Logo\n!Channel name\n|-\n|330\n|{{sort|Movie Test|{{MovieLogo}}}}\n|{{MovieTitle}}<br><small>(Old Movie)</small>{{Res|SD}}\n|-\n|331\n|\n|Movie Test<br><small>(Old Movie)</small>{{Res|+1}}\n|}\n===Regional & Interactive===\n{|class=\"wikitable sortable\"\n!UK\n!Excl.\n!Channel name\n|-\n|987\n|excl. Wales, Scot\n|Local Test {{Res|+1}} <small>(West)</small>\n|}\n===Other===\n{|class=\"wikitable sortable\"\n!UK\n!Logo\n!Channel name\n|-\n|996\n|\n|Access Test 🔊\n|}"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

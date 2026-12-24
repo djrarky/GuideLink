@@ -134,7 +134,7 @@ class NativeSourceTest extends PluginFeatureTestCase
         $now = now();
         $cacheConfig = $this->cacheConfig([
             'provider' => 'sky',
-            'provider_source' => 'viewersvault',
+            'provider_source' => 'tvchannellists',
             'region' => '1',
         ]);
         (new SourceCacheService)->writeLastGood($cacheConfig, [[
@@ -144,7 +144,7 @@ class NativeSourceTest extends PluginFeatureTestCase
             'aliases' => [],
         ]], [
             'provider' => 'sky',
-            'provider_source' => 'viewersvault',
+            'provider_source' => 'tvchannellists',
             'region' => '1',
             'fetched_at' => $now->toIso8601String(),
             'channel_count' => 1,
@@ -159,7 +159,7 @@ class NativeSourceTest extends PluginFeatureTestCase
                     'min_channels' => 1,
                     'source_mode' => 'scraper_cache',
                     'provider' => 'sky',
-                    'provider_source' => 'viewersvault',
+                    'provider_source' => 'tvchannellists',
                     'region' => '1',
                     'source_cache_days' => 2,
                 ], JSON_THROW_ON_ERROR),
@@ -189,7 +189,7 @@ class NativeSourceTest extends PluginFeatureTestCase
             'result_type' => 'source_refresh',
             'decision' => 'cached',
             'title' => 'Scraper Source',
-            'source_name' => 'uk/sky/viewersvault/1',
+            'source_name' => 'uk/sky/tvchannellists/1',
         ]);
 
         $row = DB::table(RunResultRepository::TABLE)
@@ -200,7 +200,7 @@ class NativeSourceTest extends PluginFeatureTestCase
 
         $this->assertSame('uk', $details['country']);
         $this->assertSame('sky', $details['provider']);
-        $this->assertSame('viewersvault', $details['provider_source']);
+        $this->assertSame('tvchannellists', $details['provider_source']);
         $this->assertSame('1', $details['region']);
     }
 

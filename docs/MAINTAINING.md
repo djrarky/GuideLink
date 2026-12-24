@@ -315,7 +315,6 @@ For a new provider, expect:
 
 - provider-country code under
   `src/Sources/Countries/<Country>/<ProviderCountry>/`,
-- an adapter implementing `ProviderSource`,
 - one or more sources implementing `ChannelSource`,
 - a `SourceRegistry` provider entry,
 - provider-country support metadata and fixtures.

@@ -482,7 +482,7 @@ class SyncStabilityTest extends PluginFeatureTestCase
             'epg_id' => $settings['guide_epg_id'], 'user_id' => $context->user->id,
             'channel_id' => 'specialty', 'name' => 'Specialty Channel', 'display_name' => '999',
         ]);
-        $source = ['source_mode' => 'scraper_cache', 'min_channels' => 1, 'country' => 'uk', 'provider' => 'sky', 'provider_source' => 'viewersvault', 'region' => '1'];
+        $source = ['source_mode' => 'scraper_cache', 'min_channels' => 1, 'country' => 'uk', 'provider' => 'sky', 'provider_source' => 'tvchannellists', 'region' => '1'];
         $this->settings($source);
         $cache = new SourceCacheService;
         $cache->writeLastGood($cache->config($source, []), [

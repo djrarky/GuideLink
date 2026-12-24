@@ -66,7 +66,7 @@ class ProfileFormTest extends PluginFeatureTestCase
             ->set('mountedActions.0.data.settings.source_mode', 'scraper_cache')
             ->assertTableActionDataSet([
                 'settings.provider' => 'sky',
-                'settings.provider_source' => 'viewersvault',
+                'settings.provider_source' => 'tvchannellists',
                 'settings.scraping_api_key' => 'unsaved-fixture-key',
                 'settings.min_ratio_len_ratio' => 0.83,
             ])

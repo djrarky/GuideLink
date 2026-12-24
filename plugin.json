@@ -1,7 +1,7 @@
 {
   "id": "guidelink",
   "name": "GuideLink",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "api_version": "1.0.0",
   "description": "Keeps canonical IPTV channels aligned, reports availability, and guards scrubber/failover continuity.",
   "entrypoint": "Plugin.php",
@@ -560,8 +560,8 @@
                       "settings.country",
                       "settings.provider"
                     ],
-                    "default": "viewersvault",
-                    "helper_text": "Choose the website that supplies the selected provider's channel lineup."
+                    "default": "tvchannellists",
+                    "helper_text": "TV Channel Lists supplies the Sky Q lineup and regional mapping in one request."
                   },
                   {
                     "id": "settings.region",
@@ -624,7 +624,7 @@
                     "label": "Download timeout (seconds)",
                     "type": "number",
                     "default": 60,
-                    "helper_text": "Maximum time to wait for each page request. A lineup refresh can download several pages."
+                    "helper_text": "Maximum time to wait for the lineup request."
                   },
                   {
                     "id": "settings.source_cache_days",
@@ -638,7 +638,7 @@
                     "label": "Download attempts",
                     "type": "number",
                     "default": 3,
-                    "helper_text": "Maximum attempts for each page, including the first request. Some errors stop attempts early; GuideLink can fall back to a valid saved lineup."
+                    "helper_text": "Maximum attempts per page, including the first request. TV Channel Lists makes one attempt per refresh. GuideLink can fall back to a valid saved lineup."
                   },
                   {
                     "id": "settings.min_channels",

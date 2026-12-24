@@ -262,13 +262,13 @@ plugin code from running still requires the host's own job monitoring.
 | Reference playlist | empty | When the lineup source is Another playlist, choose the playlist to copy the lineup from. Only enabled live channels with usable channel numbers are included. |
 | Country | `UK / Ireland` | Choose the country whose channel naming rules and lineup sources GuideLink should use. |
 | Lineup provider | `Sky` | Choose the television lineup to follow, such as Sky. This is the lineup provider, not your IPTV account provider. |
-| Listings website | `ViewersVault` | Choose the website that supplies the selected provider's channel lineup. |
+| Listings website | `TV Channel Lists` | TV Channel Lists supplies the Sky Q lineup and regional mapping in one request. |
 | Lineup region | `1` | Enter the provider's region number or exact region name to select the local channel lineup. For Sky, region 7 is Granada. |
 | Download method | `Direct HTTP` | Download directly, or use a supported download service when the listings website blocks direct requests. |
 | Download service API key | empty | Enter the API key for the selected download service. Direct HTTP does not need a key. |
-| Download timeout (seconds) | `60` | Maximum time to wait for each page request. A lineup refresh can download several pages. |
+| Download timeout (seconds) | `60` | Maximum time to wait for the lineup request. |
 | Reuse downloaded lineup for (days) | `2` | During a source refresh, reuse a saved lineup younger than this age. Set to 0 to download on every refresh. This does not schedule refreshes. |
-| Download attempts | `3` | Maximum attempts per page, including the first request. Some errors stop attempts early; GuideLink can fall back to a valid saved lineup. |
+| Download attempts | `3` | Maximum attempts per page, including the first request. TV Channel Lists makes one attempt per refresh. GuideLink can fall back to a valid saved lineup. |
 | Minimum lineup size | `100` | Reject downloaded or saved website lineups with fewer channels than this. Choose a minimum below the normal size of your lineup. |
 | Maximum lineup reduction (%) | `20` | Keep the previous saved lineup if a refresh loses more than this percentage of its channels. |
 
@@ -285,11 +285,22 @@ label, such as `UK / Ireland` or `United States`. The country folder name
 Set scraper API keys through **Data → Profiles → Scraper API Key**. GuideLink uses
 the saved profile key and does not read keys from container environment variables.
 
-ViewersVault downloads its own Sky Q JSON channel list. GuideLink bundles the
-47 Sky region definitions and selects the local BBC/ITV/STV/UTV service IDs;
-region 50 uses the separate Ireland list. There is one channel-list request per
-refresh and no external region-reference request. Unknown or ambiguous regions,
-missing required regional services and malformed JSON retain the last-good cache.
+Sky uses TV Channel Lists for both Sky Q satellite numbering and region
+selection. Choose the same region in the profile and the numbered EPG.
+Use a region number for shared names. For example, region 7 selects Granada
+and region 50 selects the Republic of Ireland.
+
+Older Sky UK profiles saved with ViewersVault automatically use TV Channel
+Lists when read. The old cache stays separate. After upgrading, run **Refresh
+Source Cache** and **Preview Sync** before applying changes. If the initial
+download fails and no TV Channel Lists snapshot exists, sync stops.
+
+TV Channel Lists downloads its Sky Q lineup and region mapping together in one
+MediaWiki revisions request. Both articles must be present. A fresh cache
+requires no request. On a download or parsing failure, GuideLink waits for the
+next refresh without retrying, rendering a webpage or fetching templates.
+Some temporary channel brands appear under their usual names in the listing.
+GuideLink also checks names supplied by the selected EPG.
 
 For JSON, Scrape.do uses a basic request with residential proxies and browser
 rendering disabled. HTML sources retain their existing fetch settings. The run
@@ -317,13 +328,16 @@ same source number are not combined into aliases; equivalent duplicate names
 can be combined, and explicit source/region priority still selects the intended
 feed. Native playlist sources use the same rule for duplicate numbers.
 
-A refresh batch fetches identical source configurations once, including forced
-refreshes. Different credentials or validation settings remain separate. Failure
+Refresh and setup batches share one request across regions with otherwise
+identical settings, including forced refreshes. Each region validates and saves
+its own snapshot. A failed request is also shared within the batch.
+Different credentials or validation settings remain separate. Failure
 in one profile does not stop independent profiles; completed and failed results
 are retained. Cancelled batches save completed profile results. Fresh caches do
 not require an API key just to read them. Permanent HTTP errors such as 401/403
-stop retries; HTTP 429 rate limits also stop immediate retries. Temporary failures
-retain the configured retry policy. A successfully fetched page that fails parsing
+stop retries. HTTP 429 rate limits also stop immediate retries. Temporary failures
+use the configured retry policy except for the single TV Channel Lists request.
+A successfully fetched page that fails parsing
 is not fetched again within that refresh. Failed refreshes do not renew cache
 freshness: an expired last-good cache remains usable, but the next scheduled
 refresh can try again. Standalone diagnostic requests do not use this cache. A refresh run using a last-good cache after
@@ -367,27 +381,25 @@ cache publication fails. Setup checks also deduplicate shared fetch failures and
 stop when cancelled, without trying every remaining profile against a failed
 provider.
 
-With defaults, worst-case failed scraping is roughly:
-
-```text
-up to 3 pages x 3 retries x 60 seconds
-```
+The default timeout for the single Sky Q request is 60 seconds.
 
 After upgrades or source metadata changes, the next refresh may repopulate
 derived cache files.
 Cache names containing non-ASCII characters, punctuation, or underscores include
 an identity hash so different regions and providers cannot share a cache by
 accident. Those names require one fresh fetch after upgrading from older cache
-paths; simple names such as `sky_uk_viewersvault_region_1` retain their paths.
-
-The bundled Sky catalogue is `src/Sources/Countries/UK/SkyUK/sky-regions.json`.
-It records region names, service IDs, a revision and reference URLs. Channel names
-and numbers come from ViewersVault's current JSON; region catalogue changes ship
-with plugin updates. A documented, conditional UK correction preserves 5Drama
-on 150 and 5Action on 153 while the JSON still contains their old swapped slots;
-it stops applying once those exact outdated pairs change. TV Channel Lists continues to use its own region table.
+paths. Simple names such as `sky_uk_tvchannellists_region_1` retain their paths.
 
 ## Channel handling
+
+Sky Q can list a service in both HD and UHD with different schedules.
+GuideLink keeps both numbers when the guide contains the pair. If Sky swaps
+the HD and UHD positions, the selected EPG's UHD label takes precedence.
+An explicit UHD or 4K name can match the UHD service. Ordinary names continue
+to use the standard service. A channel with only one number, such as TNT
+Sports Ultimate, remains available with or without a quality label.
+After updating, refresh the selected source once and check **Preview Sync**
+before applying any changed channel numbers.
 
 | Setting | Default | Use |
 | --- | --- | --- |

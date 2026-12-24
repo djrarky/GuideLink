@@ -43,7 +43,6 @@ Country and provider-specific source code lives together:
 src/Sources/
   Contracts/
     ChannelSource.php
-    ProviderSource.php
     SourceRequest.php
   Countries/
     UK/
@@ -53,13 +52,12 @@ src/Sources/
       filters.json
       SkyUK/
         provider.json
-        SkyUKSource.php
         Sources/
-          ViewersVaultSource.php
           TvChannelListsSource.php
         Support/
           RegionParser.php
           RegionRules.php
+          TvChannelListsWiki.php
   SourceRegistry.php
 ```
 
@@ -102,8 +100,10 @@ payloads cannot run unsupported provider/country/source combinations.
 1. Add a source under
    `src/Sources/Countries/<Country>/<ProviderCountry>/Sources/`.
 2. Implement `AppLocalPlugins\GuideLink\Sources\Contracts\ChannelSource`.
-3. Return source URLs and formats from `definition()`.
-4. Return canonical channel rows from `parseChannels()`.
+3. Return the feed URL and format from the static `definition()` method.
+4. Read the supplied response once. Implement `region()` for the selected
+   metadata, `channelsForRegion()` for canonical rows and `checksum()` for
+   snapshot comparison.
 5. Register the source in `src/Sources/SourceRegistry.php`.
 6. Add the source key to each supported country provider pack, such as
    `src/Sources/Countries/UK/SkyUK/provider.json`.
@@ -137,27 +137,31 @@ Canonical channel rows must include:
 ]
 ```
 
-Use stable lowercase keys in the registry and manifest. Existing keys use
-`viewersvault` and `tvchannellists`.
+Use stable lowercase keys in the registry and manifest. The registry receives
+the download function from the refresh service. Tests supply a fixture reader.
+Creating the source reads one response. Region lookups on that instance use
+the same in-memory tables.
 
-Sky UK HTML sources share `AbstractChannelSource`. Set protected `CHANNEL_URL`
-and `REGION_URL` constants to inherit its feed definition. The section category
-map is the allowlist for parsed tables; unlisted sections are skipped automatically.
-Use the shared `$names` extractor and `$postProcessor->finish()` directly.
-Keep table-layout differences in each source parser.
+```php
+$registry = new SourceRegistry($countryRules, $fetch);
+$source = $registry->source('sky', 'tvchannellists');
+$channels = $source->channelsForRegion(7);
+```
 
-Sources without a separate region feed can omit `region_url` and `region_format`
-from their definition. Their provider adapter receives empty content in
-`resolveRegion()` and can return an empty region array. Small JSON or text feeds
-are accepted; parsed channel counts and the configured drop limit determine
-whether a refresh may replace the last-good cache.
+The fetch function accepts the feed URL and format and returns the response
+body. Keep network calls, cache policy and alerts in the refresh service.
+Keep feed-specific region mapping and table layout in the source.
+Sky UK table readers share `AbstractChannelSource`, the name extractor and
+`ChannelPostProcessor`. Only recognized sections are parsed. Unknown or
+ambiguous regions must fail before a snapshot is saved.
 
 Channel source tests should use tiny synthetic fixtures that represent the table
 shapes the source supports. Do not commit full upstream pages, scraper cache
 files, or raw fetched responses. Live upstream smoke tests can be added
 separately, but they must be opt-in and skipped by default.
 
-For a channel-source-only change, add or update a pair of fixture files:
+For a channel-source-only change, pair the input (`.html` or `.json`) with
+the expected PHP rows.
 
 ```text
 tests/Fixtures/Sources/Countries/<Country>/<ProviderCountry>/Sources/<Source>/<case>.html
@@ -165,7 +169,7 @@ tests/Fixtures/Sources/Countries/<Country>/<ProviderCountry>/Sources/<Source>/<c
 ```
 
 Add `tests/Fixtures/Sources/Countries/<Country>/<ProviderCountry>/region.php`
-when the source needs representative region data for that provider-country pack.
+to select a region from the fixture, for example `return ['num' => 7];`.
 A specific source or case can override it with `region.php` or
 `<case>.region.php` in the source fixture folder.
 
@@ -355,7 +359,6 @@ provider/source keys support that country:
   "provider": "sky",
   "label": "Sky UK",
   "sources": [
-    "viewersvault",
     "tvchannellists"
   ]
 }
@@ -399,8 +402,7 @@ Adding a new provider is a larger change than adding a source. Put
 country-specific provider logic under
 `src/Sources/Countries/<Country>/<ProviderCountry>/`, with shared helpers under
 `Support/` and individual channel sources under `Sources/`, then add the
-provider to `SourceRegistry::definitions()` with a provider adapter that
-implements `AppLocalPlugins\GuideLink\Sources\Contracts\ProviderSource`.
+provider to `SourceRegistry::definitions()` with its `ChannelSource` classes.
 The `settings.provider` select is backed by `guidelink_providers`, so do
 not duplicate provider options in `plugin.json`.
 
@@ -411,7 +413,6 @@ For example, adding a new provider for the UK usually touches:
 
 ```text
 src/Sources/Countries/UK/NewProviderUK/provider.json
-src/Sources/Countries/UK/NewProviderUK/NewProviderUKSource.php
 src/Sources/Countries/UK/NewProviderUK/Sources/<SourceName>Source.php
 src/Sources/Countries/UK/NewProviderUK/Support/
 src/Sources/SourceRegistry.php
@@ -419,7 +420,7 @@ tests/Fixtures/Sources/Countries/UK/NewProviderUK/Sources/<SourceName>/basic.htm
 tests/Fixtures/Sources/Countries/UK/NewProviderUK/Sources/<SourceName>/basic.expected.php
 ```
 
-Register the provider label, adapter class, source labels, and source classes in
+Register the provider label, source labels and source classes in
 `SourceRegistry::definitions()`. Then list only the country-supported source
 keys in that country's `<ProviderCountry>/provider.json`.
 
@@ -523,17 +524,17 @@ The validator and feature tests assert that:
 - Validation passes without needing external network access.
 - Source refresh can still fall back to the parsed last-good cache.
 
-### ViewersVault JSON and bundled regions
+### TV Channel Lists and Sky Q variants
 
-The Sky Q source accepts the public UK and Ireland JSON lists. `SkyUKSource`
-resolves ViewersVault regions locally, then supplies a region-aware definition
-so only the appropriate country's list is downloaded. Provider `definition()`
-accepts an optional resolved region; its initial call still identifies any
-region feed needed by other sources.
+`TvChannelListsWiki` selects the Sky Q and regional revisions by title.
+Its table reader accepts the wikitext used by those articles, resolves channel
+templates from local sort labels and emits only the table structure the shared
+readers need. Keep tests for region rowspans, UK restrictions, the Irish EPG
+column and changes in badge markup together with the synthetic JSON fixtures.
 
-Maintain `SkyUK/sky-regions.json` when Sky changes regional primary service IDs.
-Keep its revision and references current. Require unambiguous region identities
-and test the selected BBC/ITV/STV feeds, country-specific numbers, Channel Islands
-exclusions and Ireland separately. Never silently substitute London when a
-selected regional service is missing. Synthetic JSON fixtures are packaged and
-validated alongside HTML fixtures. Raw live captures remain outside the repo.
+The Sky Q source passes the original UHD badge to `ChannelPostProcessor` as
+`_uhd`. Only a distinct numbered companion gets the cached `uhd` flag.
+`UhdVariants` reconciles that pair with the selected EPG during sync so the
+same source snapshot can serve different guides. `ChannelMatcher` keeps
+companion aliases separate and requires explicit quality evidence for a
+UHD match. Ordinary SD and HD repeats still collapse to one service.

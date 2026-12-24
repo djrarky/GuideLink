@@ -132,18 +132,18 @@ class SourceCachePersistenceTest extends PluginFeatureTestCase
         $ukPath = $cache->parsedPath($this->cacheConfig([
             'country' => 'uk',
             'provider' => 'sky',
-            'provider_source' => 'viewersvault',
+            'provider_source' => 'tvchannellists',
             'region' => '1',
         ]));
         $iePath = $cache->parsedPath($this->cacheConfig([
             'country' => 'ie',
             'provider' => 'sky',
-            'provider_source' => 'viewersvault',
+            'provider_source' => 'tvchannellists',
             'region' => '1',
         ]));
 
-        $this->assertStringContainsString('sky_uk_viewersvault_region_1', $ukPath);
-        $this->assertStringContainsString('sky_ie_viewersvault_region_1', $iePath);
+        $this->assertStringContainsString('sky_uk_tvchannellists_region_1', $ukPath);
+        $this->assertStringContainsString('sky_ie_tvchannellists_region_1', $iePath);
         $this->assertNotSame($ukPath, $iePath);
     }
 
@@ -170,7 +170,7 @@ class SourceCachePersistenceTest extends PluginFeatureTestCase
         [$context] = $this->context();
         $cache = new SourceCacheService;
         $payload = $this->cacheConfig([
-            'provider_source' => 'viewersvault',
+            'provider_source' => 'tvchannellists',
             'region' => '1',
             'force_refresh' => true,
         ]);
@@ -182,7 +182,7 @@ class SourceCachePersistenceTest extends PluginFeatureTestCase
         ]];
         $cache->writeLastGood($payload, $entries, [
             'provider' => 'sky',
-            'provider_source' => 'viewersvault',
+            'provider_source' => 'tvchannellists',
             'region' => '1',
             'fetched_at' => now()->subDay()->toIso8601String(),
             'channel_count' => 1,
@@ -243,7 +243,7 @@ class SourceCachePersistenceTest extends PluginFeatureTestCase
         Http::preventStrayRequests();
         [$context] = $this->context();
         $cache = new SourceCacheService;
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'region' => '7', 'scraping_api' => 'scrapedo']);
+        $config = $this->cacheConfig(['provider_source' => 'tvchannellists', 'region' => '7', 'scraping_api' => 'scrapedo']);
         $entries = [['number' => 101, 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => []]];
         $cache->writeLastGood($config, $entries, []);
         $result = (new SourceRefreshService(new CountryRulesRepository, $cache))->refresh($config, $context);
@@ -258,7 +258,7 @@ class SourceCachePersistenceTest extends PluginFeatureTestCase
         Storage::fake('local');
         [$context] = $this->context();
         $cache = new SourceCacheService;
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'region' => '7', 'scraping_api' => 'scrapedo', 'scraping_api_key' => 'test-secret', 'max_retries' => 3, 'force_refresh' => true]);
+        $config = $this->cacheConfig(['provider_source' => 'tvchannellists', 'region' => '7', 'scraping_api' => 'scrapedo', 'scraping_api_key' => 'test-secret', 'max_retries' => 3, 'force_refresh' => true]);
         $entries = [['number' => 101, 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => []]];
         $path = $cache->writeLastGood($config, $entries, []);
         $before = Storage::disk('local')->get($path);

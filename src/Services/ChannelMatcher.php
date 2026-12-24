@@ -11,6 +11,7 @@ use AppLocalPlugins\GuideLink\Support\MatchDecision;
 use AppLocalPlugins\GuideLink\Support\Options;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
 use AppLocalPlugins\GuideLink\Support\RunProgress;
+use AppLocalPlugins\GuideLink\Support\UhdVariants;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
@@ -183,11 +184,20 @@ class ChannelMatcher
             'regional_bases' => [],
         ];
         $guideEntries = [];
+        $uhdEntries = [];
 
         foreach ($sourceEntries as $source) {
             foreach ($source['withheld_aliases'] ?? [] as $alias) {
                 $index['withheld_aliases'][$this->countryRules->lookupKey($alias, $rules)] = true;
                 $index['withheld_stream_ids'][$source['stream_id']] = true;
+            }
+            if ($source['uhd'] ?? false) {
+                // Quality is normally noise. Isolate only known UHD companions
+                // so they cannot make ordinary HD or unqualified names ambiguous.
+                unset($source['uhd'], $source['guide_only']);
+                $uhdEntries[] = $source;
+
+                continue;
             }
             if ($source['guide_only'] ?? false) {
                 $source['guide_only'] = false;
@@ -236,6 +246,7 @@ class ChannelMatcher
             }
         }
         $index['guide_only'] = $guideEntries === [] ? null : $this->buildSourceIndex($guideEntries, $rules, $thresholds);
+        $index['uhd'] = $uhdEntries === [] ? null : $this->buildSourceIndex($uhdEntries, $rules, $thresholds);
 
         return $index;
     }
@@ -255,7 +266,27 @@ class ChannelMatcher
             ChannelAttributes::title($channel),
             (string) ($channel->name_custom ?? $channel->name ?? ''),
         ])));
-        $result = $this->matchName($channel, $sourceIndex, $thresholds, $names);
+        $result = null;
+        $qualified = [];
+        if ($sourceIndex['uhd'] !== null) {
+            // A previous sync may have written an unqualified custom name and
+            // the HD fingerprint. Require the UHD-labelled name itself to match.
+            $qualified = array_filter(array_unique([
+                ...array_column($names, 'raw'), (string) $channel->title, (string) $channel->name,
+            ]), UhdVariants::isUhd(...));
+        }
+        if ($qualified !== []) {
+            $uhdNames = array_map(fn (string $name): array => [
+                'raw' => $name,
+                'normalized' => $this->countryRules->normalize(UhdVariants::withoutBadge($name), $rules),
+            ], array_values($qualified));
+            $uhd = $this->matchName($channel, $sourceIndex['uhd'], $thresholds, $uhdNames, allowFuzzy: false);
+            if ($uhd['source'] !== null || $uhd['decision'] === 'needs_review') {
+                $sourceIndex = $sourceIndex['uhd'];
+                $result = $uhd;
+            }
+        }
+        $result ??= $this->matchName($channel, $sourceIndex, $thresholds, $names);
         if (! MatchDecision::isConfirmed($result['decision']) && $sourceIndex['guide_only'] !== null) {
             // A guide-only fallback needs an exact or structured name match.
             // Skip fuzzy work because it cannot introduce a service outside the lineup.

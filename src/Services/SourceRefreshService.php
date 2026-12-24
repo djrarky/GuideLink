@@ -3,9 +3,8 @@
 namespace AppLocalPlugins\GuideLink\Services;
 
 use App\Plugins\Support\PluginExecutionContext;
-use AppLocalPlugins\GuideLink\Scrapers\Contracts\ScraperClient;
 use AppLocalPlugins\GuideLink\Scrapers\ScraperRegistry;
-use AppLocalPlugins\GuideLink\Sources\Contracts\ProviderSource;
+use AppLocalPlugins\GuideLink\Sources\Contracts\ChannelSource;
 use AppLocalPlugins\GuideLink\Sources\Contracts\SourceRequest;
 use AppLocalPlugins\GuideLink\Sources\SourceRegistry;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
@@ -20,15 +19,21 @@ use Throwable;
  */
 class SourceRefreshService
 {
-    private readonly SourceRegistry $sources;
+    /** @var array<string, ChannelSource|Throwable>|null Shared only within an explicit profile batch. */
+    private ?array $batchSources = null;
 
     public function __construct(
         private readonly CountryRulesRepository $countryRules,
         private readonly SourceCacheService $cache,
         private readonly ScraperRegistry $scrapers = new ScraperRegistry,
-        ?SourceRegistry $sources = null,
-    ) {
-        $this->sources = $sources ?? new SourceRegistry($this->countryRules);
+    ) {}
+
+    public function forBatch(): self
+    {
+        $batch = clone $this;
+        $batch->batchSources = [];
+
+        return $batch;
     }
 
     /**
@@ -42,7 +47,7 @@ class SourceRefreshService
         $alerts = new NativeAlertService;
         $sourceValidated = false;
         try {
-            $rules = $this->countryRules->resolve($payload, []);
+            $this->countryRules->resolve($payload, []);
             $request = SourceRequest::fromConfig($config);
             $request->assertSupported();
             $sourceValidated = true;
@@ -57,14 +62,7 @@ class SourceRefreshService
                 return $this->cachedResult($cached, staleFallback: false);
             }
 
-            $source = $this->sources->provider($request->provider);
-            $definition = $source->definition($request->source);
-            $scraper = $this->scrapers->make((string) $config['scraping_api']);
-            if ($this->scrapers->requiresApiKey((string) $config['scraping_api']) && $config['scraping_api_key'] === '') {
-                throw new \RuntimeException("Scraper API key is required for [{$config['scraping_api']}].");
-            }
-
-            $result = $this->refreshFromSource($config, $rules, $request, $source, $definition, $scraper, $context);
+            $result = $this->refreshFromSource($config, $request, $context);
             if (! $result['summary']['source']['from_cache']) {
                 $alerts->sourceRecovered($config, $context);
             }
@@ -96,49 +94,69 @@ class SourceRefreshService
         }
     }
 
-    /**
-     * @param  array<string, mixed>  $config
-     * @param  array<string, mixed>  $rules
-     * @param  array<string, string>  $definition
-     * @return array{summary: array<string, mixed>, entries: array<int, array<string, mixed>>}
-     */
+    /** @param array<string, mixed> $config */
+    private function loadSource(array $config, SourceRequest $request, PluginExecutionContext $context): ChannelSource
+    {
+        // Only the regional selection varies between otherwise identical profiles.
+        // A failed fetch also counts as the batch's one attempt.
+        $feed = $config;
+        unset($feed['region']);
+        $key = hash('sha256', json_encode($feed, JSON_THROW_ON_ERROR));
+        if (isset($this->batchSources[$key])) {
+            $source = $this->batchSources[$key];
+            if ($source instanceof Throwable) {
+                throw $source;
+            }
+
+            return $source;
+        }
+
+        try {
+            $scraper = $this->scrapers->make($config['scraping_api']);
+            if ($this->scrapers->requiresApiKey($config['scraping_api']) && $config['scraping_api_key'] === '') {
+                throw new \RuntimeException("Scraper API key is required for [{$config['scraping_api']}].");
+            }
+            $registry = new SourceRegistry($this->countryRules, fn (string $url, string $format): string => $this->cache->fetchFresh(
+                $scraper, $context, [...$config, 'max_retries' => 1], $url, $format,
+            ));
+            $source = $registry->source($request->provider, $request->source);
+        } catch (RunCancelled $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            if ($this->batchSources !== null) {
+                $this->batchSources[$key] = $exception;
+            }
+            throw $exception;
+        }
+        if ($this->batchSources !== null) {
+            $this->batchSources[$key] = $source;
+        }
+
+        return $source;
+    }
+
+    /** @param array<string, mixed> $config */
     private function refreshFromSource(
         array $config,
-        array $rules,
         SourceRequest $request,
-        ProviderSource $source,
-        array $definition,
-        ScraperClient $scraper,
         PluginExecutionContext $context,
     ): array {
         $revision = $this->cache->revision($config);
-        $context->checkpoint(15, 'Fetching source region mapping.', [
+        $context->checkpoint(15, 'Loading source lineup and region mapping.', [
             'provider' => $request->provider,
             'provider_source' => $request->source,
             'region' => $request->region,
         ], log: true);
 
-        $regionRaw = empty($definition['region_url']) ? '' : $this->cache->fetchFresh(
-            $scraper, $context, $config, $definition['region_url'], $definition['region_format'] ?? 'html',
-        );
-        $region = $source->resolveRegion($request->source, $regionRaw, $request->region,
-            function (string $url) use ($scraper, $context, $config, &$regionRaw): string {
-                $context->info('Fetching supplementary region reference.', ['url' => $url]);
-                $content = $this->cache->fetchFresh($scraper, $context, $config, $url, 'html');
-                $regionRaw .= "\0".$content;
-
-                return $content;
-            });
-
-        $context->checkpoint(40, 'Fetching channel source page.', [
+        $source = $this->loadSource($config, $request, $context);
+        $region = $source->region($request->region);
+        $context->checkpoint(40, 'Parsing channel lineup.', [
             'provider' => $request->provider,
             'provider_source' => $request->source,
             'region_name' => $region['name'] ?? '',
         ], log: true);
 
-        $definition = $source->definition($request->source, $region);
-        $channelRaw = $this->cache->fetchFresh($scraper, $context, $config, $definition['url'], $definition['format']);
-        $entries = $source->parseChannels($channelRaw, $region, $rules, $request->source);
+        $entries = $source->channelsForRegion($request->region);
         $previousCount = $this->cache->previousCount($config);
 
         $metadata = [
@@ -152,7 +170,7 @@ class SourceRefreshService
             'validated_at' => now()->toIso8601String(),
             'channel_count' => count($entries),
             'previous_channel_count' => $previousCount,
-            'source_checksum' => hash('sha256', $regionRaw."\0".$channelRaw),
+            'source_checksum' => $source->checksum(),
             'source_version' => 1,
         ];
 

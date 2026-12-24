@@ -8,6 +8,7 @@ use AppLocalPlugins\GuideLink\Support\ChannelAttributes;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
 use AppLocalPlugins\GuideLink\Support\Options;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
+use AppLocalPlugins\GuideLink\Support\UhdVariants;
 
 /**
  * Build matching input from a validated source and the current guide/profile.
@@ -20,7 +21,7 @@ use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
  *
  * @phpstan-type SourceEntry array{
  *     number: int, name: string, category: string, aliases: array<int, string>,
- *     stream_id?: string, guide_valid?: bool, guide_only?: bool,
+ *     stream_id?: string, guide_valid?: bool, guide_only?: bool, uhd?: bool,
  *     profile_aliases?: array<string, array<int, string>>, withheld_aliases?: list<string>
  * }
  * @phpstan-type PreparedSourceEntry SourceEntry&array{stream_id: string, guide_valid: bool}
@@ -55,7 +56,7 @@ class ParsedSourceLoader
             $sourceDetails = ['source_playlist_id' => (int) $payload['source_playlist_id']];
         } elseif ($sourceMode === ProfileDefaults::SOURCE_MODE_SCRAPER_CACHE) {
             $cache = $sourceSnapshot ?? $this->cache->readLastGood($this->cache->config($payload, []));
-            $sourceEntries = $cache['entries'];
+            $sourceEntries = UhdVariants::align($cache['entries'], $guideMap, $guideAliases);
             $sourceDetails = ['source_cache_path' => $cache['path']];
             $context->info('Loaded canonical source from last-good scraper cache.', [
                 ...$sourceDetails,
@@ -83,6 +84,7 @@ class ParsedSourceLoader
                 'aliases' => array_values($entry['aliases']),
                 'stream_id' => $guideMap[$number] ?? (string) ($entry['stream_id'] ?? ''),
                 'guide_valid' => $guideValid,
+                ...(! empty($entry['uhd']) ? ['uhd' => true] : []),
             ];
         }
 
@@ -125,10 +127,10 @@ class ParsedSourceLoader
         }
         $keyFor = fn (string $name): string => $countries->lookupKey($name, $rules);
         $owners = [];
-        $sourceNumbers = array_fill_keys(array_column($entries, 'number'), true);
+        $sourceNumbers = array_column($entries, null, 'number');
         foreach ($entries as $entry) {
             foreach ([$entry['name'], ...$entry['aliases']] as $name) {
-                $owners[$keyFor($name)][$entry['number']] = true;
+                $owners[UhdVariants::ownerKey($entry, $keyFor($name))][$entry['number']] = true;
             }
         }
         foreach ($guideAliases as $number => $names) {
@@ -136,13 +138,13 @@ class ParsedSourceLoader
                 continue;
             }
             foreach ($names as $name) {
-                $owners[$keyFor($name)][$number] = true;
+                $owners[UhdVariants::ownerKey($sourceNumbers[$number], $keyFor($name))][$number] = true;
             }
         }
         foreach ($entries as &$entry) {
             foreach ($guideAliases[$entry['number']] ?? [] as $name) {
                 $key = $keyFor($name);
-                if ($key !== '' && count($owners[$key]) === 1) {
+                if ($key !== '' && count($owners[UhdVariants::ownerKey($entry, $key)]) === 1) {
                     $entry['aliases'][] = $name;
                 }
             }
@@ -154,10 +156,25 @@ class ParsedSourceLoader
             if (isset($sourceNumbers[$number]) || ! isset($guideOnlyMap[$number]) || $names === []) {
                 continue;
             }
+            $duplicates = [];
             foreach ($names as $name) {
-                if (isset($owners[$keyFor($name)])) {
-                    continue 2; // Duplicate guide slot for an existing service.
+                $duplicates += $owners[$keyFor($name)] ?? [];
+            }
+            if ($duplicates !== []) {
+                // Older snapshots collapsed UHD siblings. Recover one only when
+                // the guide explicitly distinguishes it from a unique primary.
+                $primary = array_key_first($duplicates);
+                if (count($duplicates) !== 1 || ! UhdVariants::labelled($names)
+                    || UhdVariants::labelled($guideAliases[$primary] ?? []) || ! isset($guideOnlyMap[$primary])) {
+                    continue;
                 }
+                $entries[] = [
+                    'number' => $number, 'name' => $sourceNumbers[$primary]['name'].' UHD',
+                    'category' => $sourceNumbers[$primary]['category'], 'aliases' => $names,
+                    'stream_id' => $guideOnlyMap[$number], 'guide_valid' => true, 'guide_only' => true, 'uhd' => true,
+                ];
+
+                continue;
             }
             $entries[] = [
                 'number' => $number, 'name' => $names[0], 'category' => 'Other',

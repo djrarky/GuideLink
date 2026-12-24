@@ -12,11 +12,42 @@ use AppLocalPlugins\GuideLink\Services\SourceRefreshService;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Mockery;
 
 class SourceRefreshBatchTest extends PluginFeatureTestCase
 {
     use RefreshDatabase;
+
+    public function test_regions_share_one_download_and_keep_independent_last_good_snapshots(): void
+    {
+        Storage::fake('local');
+        [$context] = $this->context(applyPluginSchema: true);
+        $this->profiles($context->plugin->id, [
+            'Granada' => ['region' => '7', 'min_channels' => 1, 'provider_source' => 'viewersvault'],
+            'Ireland' => ['region' => '50', 'min_channels' => 1],
+        ]);
+        $feed = file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/TvChannelLists/basic.json');
+        Http::preventStrayRequests();
+        Http::fake(['www.tvchannellists.com/wiki/api.php*' => Http::sequence()->push($feed)->pushStatus(502)]);
+        $action = new RefreshSourceCacheAction;
+        $result = $action->handle(['force_refresh' => true], $context);
+        $this->assertTrue($result->success, $result->summary);
+        Http::assertSentCount(1);
+        $sources = array_map(fn (array $row) => $row['summary']['source'], $result->data['profiles']);
+        $this->assertSame(['Granada', 'Republic of Ireland'], array_column($sources, 'region_name'));
+        $this->assertSame([2, 3], array_column($sources, 'channel_count'));
+        $this->assertSame(['tvchannellists', 'tvchannellists'], array_column($sources, 'provider_source'));
+        $this->assertSame($sources[0]['source_checksum'], $sources[1]['source_checksum']);
+        $this->assertNotSame($sources[0]['last_good_cache_path'], $sources[1]['last_good_cache_path']);
+
+        $again = $action->handle(['force_refresh' => true], $context);
+        Http::assertSentCount(2);
+        $this->assertFalse($again->success);
+        $this->assertSame(2, $again->data['stale_fallbacks']);
+        $this->assertSame(2, $again->data['failed']);
+    }
 
     public function test_failed_profile_does_not_abort_independent_refreshes_and_shared_sources_run_once(): void
     {
@@ -107,6 +138,7 @@ class SourceRefreshBatchTest extends PluginFeatureTestCase
 
     private function action(SourceRefreshService $refresh): RefreshSourceCacheAction
     {
+        $refresh->shouldReceive('forBatch')->once()->andReturnSelf();
         $services = Mockery::mock(GuideLinkServices::class)->makePartial();
         $services->shouldReceive('sourceRefresh')->once()->andReturn($refresh);
 

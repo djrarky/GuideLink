@@ -259,8 +259,8 @@ class RunResultPersistenceTest extends PluginFeatureTestCase
     public function test_setup_checklist_prepares_missing_scraper_cache(): void
     {
         Storage::fake('local');
-        Http::fake(['https://tvguide.viewersvault.com/json/channels-skyq-uk.json' => Http::response(
-            file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/ViewersVault/basic.json'),
+        Http::fake(['https://www.tvchannellists.com/wiki/api.php?*' => Http::response(
+            file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/TvChannelLists/basic.json'),
         )]);
 
         [$context, $playlist] = $this->context(applyPluginSchema: true, dryRun: false);
@@ -272,7 +272,7 @@ class RunResultPersistenceTest extends PluginFeatureTestCase
         $this->assertSame(1, $result->data['source_refresh']['attempted']);
         $this->assertSame(1, $result->data['source_refresh']['refreshed']);
         $this->assertSame(0, $result->data['setup']['missing']);
-        Storage::disk('local')->assertExists('plugin-data/guidelink/source-cache/parsed/sky_uk_viewersvault_region_1.json');
+        Storage::disk('local')->assertExists('plugin-data/guidelink/source-cache/parsed/sky_uk_tvchannellists_region_1.json');
     }
 
     private function assignScraperProfile(PluginExecutionContext $context, Playlist $playlist): void
@@ -309,10 +309,5 @@ class RunResultPersistenceTest extends PluginFeatureTestCase
             'created_at' => $now,
             'updated_at' => $now,
         ]);
-    }
-
-    private function regionHtml(): string
-    {
-        return (string) file_get_contents(dirname(__DIR__, 2).'/Fixtures/Regions/viewersvault-index.html');
     }
 }

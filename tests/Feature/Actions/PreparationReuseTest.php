@@ -33,7 +33,7 @@ class PreparationReuseTest extends PluginFeatureTestCase
     public function test_sync_reads_its_source_once_and_a_later_sync_reads_the_replacement(): void
     {
         [$context, $playlist] = $this->context(applyPluginSchema: true);
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault']);
+        $config = $this->cacheConfig(['provider_source' => 'tvchannellists']);
         $cache = $this->countedCache();
         $cache->writeLastGood($config, $this->source(), []);
         $this->assignProfile($context, $playlist, [
@@ -63,7 +63,7 @@ class PreparationReuseTest extends PluginFeatureTestCase
     {
         [$context] = $this->context();
         $cache = $this->countedCache();
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'region' => '1']);
+        $config = $this->cacheConfig(['provider_source' => 'tvchannellists', 'region' => '1']);
         $cache->writeLastGood($config, $this->source(), ['fetched_at' => now()->toIso8601String()]);
         $result = (new SourceRefreshService(new CountryRulesRepository, $cache))->refresh($config, $context);
         $this->assertSame(1, $cache->reads);

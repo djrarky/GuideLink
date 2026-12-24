@@ -1,0 +1,32 @@
+{
+  "query": {
+    "pages": [
+      {
+        "title": "Additional information for List of channels on Sky (UK and Ireland)",
+        "revisions": [
+          {
+            "slots": {
+              "main": {
+                "contentmodel": "wikitext",
+                "content": "==Region mapping==\n===England===\n{|class=\"wikitable\"\n!Region #\n!!Sky+ app region name\n!!BBC One HD\n!!BBC Two HD\n!!ITV1 HD\n|-\n|1\n|London\n|London\n|rowspan=\"2\"|Network\n|London\n|-\n|7\n|Granada<br>[[File:Flag.png|46px]]\n|North West\n|Granada\n|}\n===Ireland===\n{|class=\"wikitable\"\n!Region #\n!!Sky+ app region name\n!!BBC One HD\n|-\n|50\n|Republic of Ireland\n|Northern Ireland\n|}"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "title": "List of channels on Sky Q (United Kingdom & Ireland)",
+        "revisions": [
+          {
+            "slots": {
+              "main": {
+                "contentmodel": "wikitext",
+                "content": "== Channels on electronic programme guide ==\n=== Entertainment & Documentaries ===\n{|class=\"wikitable sortable\"\n! colspan=\"3\"|EPG\n! rowspan=\"2\"|Channel logo\n! rowspan=\"2\"|Channel name\n|-\n!UK\n!Region (whole UK if blank)\n!Ire\n|-\n|bgcolor=\"green\"|{{font color|white|101}}\n|Eng, Scot, Wales, NI\n|141\n|{{sort|BBC One|[[File:One.png|75px]]}}\n|BBC One {{Res|HD}}\n|-\n|161\n|NI\n|101\n|\n|RTÉ One {{Res|HD}}\n|-\n|102\n|\n|142\n|\n|BBC Two {{Res|HD}} <small>(BBC 2)</small>\n|}"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

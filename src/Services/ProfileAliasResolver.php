@@ -7,6 +7,7 @@ use App\Models\EpgChannel;
 use App\Plugins\Support\PluginExecutionContext;
 use App\Plugins\Support\PluginSelectOptionsContext;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
+use AppLocalPlugins\GuideLink\Support\UhdVariants;
 use Illuminate\Support\Facades\DB;
 
 final class ProfileAliasResolver
@@ -95,7 +96,7 @@ final class ProfileAliasResolver
                 $targets[$entry['stream_id']][] = $i;
             }
             foreach ([$entry['name'], ...$entry['aliases'], ...array_keys($entry['profile_aliases'] ?? [])] as $name) {
-                $owners[$countries->lookupKey($name, $rules)][$i] = true;
+                $owners[UhdVariants::ownerKey($entry, $countries->lookupKey($name, $rules))][$i] = true;
             }
         }
         foreach ($sets as $data) {
@@ -127,7 +128,7 @@ final class ProfileAliasResolver
                 $i = $target[0];
                 foreach ($names as $name) {
                     $key = $countries->normalize($name, $rules);
-                    $compact = CountryRulesRepository::compactKey($key);
+                    $compact = UhdVariants::ownerKey($entries[$i], CountryRulesRepository::compactKey($key));
                     if ($key === '' || array_diff(array_keys($owners[$compact] ?? []), [$i]) !== []) {
                         throw new \RuntimeException("Alias [{$name}] is empty after normalization or conflicts with another channel. Check the selected alias sets and custom aliases.");
                     }
@@ -173,9 +174,10 @@ final class ProfileAliasResolver
         }
         $rules = $this->countryRules->resolve($payload, []);
         $owners = [];
+        $byStream = array_column($entries, null, 'stream_id');
         foreach ($entries as $entry) {
             foreach ([$entry['name'], ...$entry['aliases']] as $name) {
-                $owners[$this->countryRules->lookupKey($name, $rules)][$entry['stream_id']] = true;
+                $owners[UhdVariants::ownerKey($entry, $this->countryRules->lookupKey($name, $rules))][$entry['stream_id']] = true;
             }
         }
         $identities = [];
@@ -193,7 +195,7 @@ final class ProfileAliasResolver
                     try {
                         $bundles->validateTargets([$row], $names[$guideId], $payload);
                         foreach ($row['aliases'] as $alias) {
-                            $key = $this->countryRules->lookupKey($alias, $rules);
+                            $key = UhdVariants::ownerKey($byStream[$row['target_stream_id']] ?? [], $this->countryRules->lookupKey($alias, $rules));
                             if (array_diff(array_keys($owners[$key] ?? []), [$row['target_stream_id']]) !== []) {
                                 $withheld[] = $alias;
                             }

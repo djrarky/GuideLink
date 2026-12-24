@@ -17,8 +17,6 @@ use AppLocalPlugins\GuideLink\Services\NativeAlertService;
 use AppLocalPlugins\GuideLink\Services\ProfileRepository;
 use AppLocalPlugins\GuideLink\Services\SourceCacheService;
 use AppLocalPlugins\GuideLink\Services\SourceRefreshService;
-use AppLocalPlugins\GuideLink\Sources\Contracts\ProviderSource;
-use AppLocalPlugins\GuideLink\Sources\SourceRegistry;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 use Filament\Notifications\BroadcastNotification;
@@ -31,7 +29,6 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
-use Mockery;
 use RuntimeException;
 
 class NativeAlertTest extends PluginFeatureTestCase
@@ -77,14 +74,14 @@ class NativeAlertTest extends PluginFeatureTestCase
         $messages = [];
         $this->externalAlerts($messages);
         $alerts = new NativeAlertService;
-        $config = $this->cacheConfig(['scraping_api_key' => 'secret-token', 'provider_source' => 'viewersvault', 'region' => '7']);
+        $config = $this->cacheConfig(['scraping_api_key' => 'secret-token', 'provider_source' => 'tvchannellists', 'region' => '7']);
         $error = new RuntimeException('HTTP 401 monthly request limit exceeded https://private.invalid/?token=secret-token');
         $alerts->sourceFailed($config, $error, true, $context);
         $alerts->sourceFailed([...$config, 'force_refresh' => true, 'profile_id' => 99], $error, true, $context);
         $alerts->sourceFailed($config, $error, false, $context);
         $this->assertCount(2, $messages);
         $this->assertStringContainsString('quota or request limit', $messages[0]);
-        $this->assertStringContainsString('ViewersVault, region 7', $messages[0]);
+        $this->assertStringContainsString('TV Channel Lists, region 7', $messages[0]);
         $this->assertStringContainsString('last-good cache', $messages[0]);
         $this->assertStringContainsString('No usable', $messages[1]);
         foreach (['secret-token', 'private.invalid'] as $secret) {
@@ -117,22 +114,16 @@ class NativeAlertTest extends PluginFeatureTestCase
     {
         Storage::fake('local');
         Http::preventStrayRequests();
-        Http::fake(['*' => Http::response('synthetic source', 200)]);
+        Http::fake(['*' => Http::response(file_get_contents(dirname(__DIR__, 2).'/Fixtures/Sources/Countries/UK/SkyUK/Sources/TvChannelLists/basic.json'))]);
         [$context] = $this->context(applyPluginSchema: true);
         $messages = [];
         $this->externalAlerts($messages);
-        $config = $this->cacheConfig(['provider_source' => 'viewersvault', 'region' => '1']);
+        $config = $this->cacheConfig(['provider_source' => 'tvchannellists', 'region' => '1']);
         $entries = [['number' => 101, 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => []]];
         $cache = new SourceCacheService;
         $cache->writeLastGood($config, $entries, ['fetched_at' => now()->toIso8601String()]);
         (new NativeAlertService)->sourceFailed($config, new RuntimeException('outage'), true, $context);
-        $provider = Mockery::mock(ProviderSource::class);
-        $provider->shouldReceive('definition')->twice()->andReturn(['url' => 'https://example.invalid/source', 'format' => 'html']);
-        $provider->shouldReceive('resolveRegion')->once()->andReturn(['name' => 'Test']);
-        $provider->shouldReceive('parseChannels')->once()->andReturn($entries);
-        $sources = Mockery::mock(SourceRegistry::class);
-        $sources->shouldReceive('provider')->once()->andReturn($provider);
-        $refresh = new SourceRefreshService(new CountryRulesRepository, $cache, sources: $sources);
+        $refresh = new SourceRefreshService(new CountryRulesRepository, $cache);
         $cached = $refresh->refresh($config, $context);
         $this->assertTrue($cached['summary']['source']['from_cache']);
         $this->assertCount(1, $messages);
@@ -152,7 +143,7 @@ class NativeAlertTest extends PluginFeatureTestCase
         [$context] = $this->context(applyPluginSchema: true);
         $messages = [];
         $this->externalAlerts($messages);
-        $payload = $this->cacheConfig(['provider_source' => 'viewersvault', 'region' => '1', 'force_refresh' => true, 'profile_sources' => false]);
+        $payload = $this->cacheConfig(['provider_source' => 'tvchannellists', 'region' => '1', 'force_refresh' => true, 'profile_sources' => false]);
         (new SourceCacheService)->writeLastGood($payload, [
             ['number' => 101, 'name' => 'BBC One', 'category' => 'Entertainment', 'aliases' => []],
         ], ['fetched_at' => now()->subDays(5)->toIso8601String()]);

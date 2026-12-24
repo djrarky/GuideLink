@@ -18,7 +18,7 @@ use JsonException;
  * A snapshot is validated against one source configuration and its minimum count.
  * The optional cached stream ID is cast by ParsedSourceLoader, not validated here.
  *
- * @phpstan-type CachedSourceEntry array{number: int, name: string, category: string, aliases: array<int, string>, stream_id?: mixed}
+ * @phpstan-type CachedSourceEntry array{number: int, name: string, category: string, aliases: array<int, string>, stream_id?: mixed, uhd?: bool}
  * @phpstan-type SourceSnapshot array{metadata: array<string, mixed>, entries: list<CachedSourceEntry>, path: string}
  */
 class SourceCacheService
@@ -272,6 +272,7 @@ class SourceCacheService
         foreach ($entries as $entry) {
             if (! is_array($entry) || ! is_int($entry['number'] ?? null) || $entry['number'] <= 0
                 || ! is_string($entry['name'] ?? null) || trim($entry['name']) === ''
+                || (array_key_exists('uhd', $entry) && (! is_bool($entry['uhd']) || ($entry['uhd'] && ! str_ends_with($entry['name'], ' UHD'))))
                 || ! is_string($entry['category'] ?? null)
                 || ! is_array($entry['aliases'] ?? null)
                 || array_filter($entry['aliases'], fn (mixed $alias): bool => ! is_string($alias)) !== []) {

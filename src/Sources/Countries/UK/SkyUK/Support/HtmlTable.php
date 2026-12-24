@@ -61,6 +61,16 @@ class HtmlTable
      */
     public function grid(DOMElement $table): array
     {
+        return array_map(fn (array $row): array => array_map($this->text(...), $row), $this->cellGrid($table));
+    }
+
+    /**
+     * Expand row/column spans without losing channel badges or alias markup.
+     *
+     * @return array<int, array<int, DOMElement>>
+     */
+    public function cellGrid(DOMElement $table): array
+    {
         $grid = [];
         $pending = [];
         foreach ($this->rows($table) as $row) {
@@ -90,13 +100,12 @@ class HtmlTable
 
                 $colspan = max((int) ($cell->getAttribute('colspan') ?: 1), 1);
                 $rowspan = max((int) ($cell->getAttribute('rowspan') ?: 1), 1);
-                $value = $this->text($cell);
                 for ($index = 0; $index < $colspan; $index++) {
-                    $values[] = $value;
+                    $values[] = $cell;
                     if ($rowspan > 1) {
                         $pending[$column] = [
                             'remaining' => $rowspan - 1,
-                            'value' => $value,
+                            'value' => $cell,
                         ];
                     }
                     $column++;
@@ -137,24 +146,6 @@ class HtmlTable
         return $this->childElements($row, ...$tags);
     }
 
-    /**
-     * @param  array<int, DOMElement>  $cells
-     */
-    public function logicalCell(array $cells, int $logicalColumn): ?DOMElement
-    {
-        $column = 0;
-        foreach ($cells as $cell) {
-            $colspan = max((int) ($cell->getAttribute('colspan') ?: 1), 1);
-            if ($column <= $logicalColumn && $logicalColumn < $column + $colspan) {
-                return $cell;
-            }
-
-            $column += $colspan;
-        }
-
-        return null;
-    }
-
     public function findColumn(array $headers, array $patterns): int
     {
         foreach ($headers as $index => $header) {
@@ -182,17 +173,6 @@ class HtmlTable
     public function hasClass(DOMElement $element, string $class): bool
     {
         return in_array($class, preg_split('/\s+/', $element->getAttribute('class')) ?: [], true);
-    }
-
-    public function containsLink(DOMElement $element, string $needle): bool
-    {
-        foreach ($element->getElementsByTagName('a') as $link) {
-            if (str_contains((string) $link->getAttribute('href'), $needle)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     public function text(DOMNode $node): string

@@ -3,17 +3,15 @@
 namespace AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Sources;
 
 use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\AbstractChannelSource;
+use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\RegionParser;
+use AppLocalPlugins\GuideLink\Sources\Countries\UK\SkyUK\Support\TvChannelListsWiki;
+use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
+use AppLocalPlugins\GuideLink\Support\UhdVariants;
+use DOMElement;
+use RuntimeException;
 
-/**
- * TVChannelLists Sky UK source, kept close to sources/sky/tvchannellists.py so
- * source sections and table-shape rules remain human-editable.
- */
 class TvChannelListsSource extends AbstractChannelSource
 {
-    protected const CHANNEL_URL = 'https://www.tvchannellists.com/w/List_of_channels_on_Sky_Q_(United_Kingdom_%26_Ireland)';
-
-    protected const REGION_URL = 'https://www.tvchannellists.com/w/Additional_information_for_List_of_channels_on_Sky_(UK_and_Ireland)';
-
     private const SECTION_CATEGORIES = [
         'entertainment & documentaries' => 'Entertainment',
         'secondary entertainment & documentaries' => 'Entertainment',
@@ -37,9 +35,38 @@ class TvChannelListsSource extends AbstractChannelSource
         'ultra hd & hdr' => 'Entertainment',
     ];
 
-    public function parseChannels(string $content, array $region, array $rules): array
+    private readonly RegionParser $mapping;
+
+    /** @var array<int, array{section: string, category: string, table: DOMElement}> */
+    private readonly array $sections;
+
+    public static function definition(): array
     {
-        $document = $this->html->document($content);
+        return ['url' => TvChannelListsWiki::url(), 'format' => 'json'];
+    }
+
+    public function __construct(CountryRulesRepository $countryRules, string $body)
+    {
+        parent::__construct($countryRules, $body);
+        $articles = TvChannelListsWiki::read($body);
+        $this->mapping = new RegionParser($articles['regions'], $this->html);
+        $document = $this->html->document($articles['channels']);
+        $this->sections = $this->sectionTables($document, ['h2', 'h3', 'h4'], self::SECTION_CATEGORIES);
+        if ($this->sections === []) {
+            throw new RuntimeException('TV Channel Lists returned no Sky Q channel tables.');
+        }
+    }
+
+    public function region(int|string $selection): array
+    {
+        return $this->mapping->resolve($selection);
+    }
+
+    public function channelsForRegion(int|string $selection): array
+    {
+        $region = $this->region($selection);
+        $rules = $this->countryRules->resolve(['country' => 'uk'], []);
+        $ireland = ($region['country'] ?? '') === 'Ireland';
         $tokens = $this->regions->tokens($region);
         $regionValues = $this->regions->values($region, $tokens, $rules);
         $countryTokens = $this->countryTokens($rules);
@@ -47,11 +74,19 @@ class TvChannelListsSource extends AbstractChannelSource
         $regionalAliases = [];
         $parsed = [];
 
-        foreach ($this->sectionTables($document, ['h2', 'h3', 'h4'], self::SECTION_CATEGORIES) as $section) {
+        foreach ($this->sections as $section) {
             $table = $section['table'];
             $category = $section['category'];
             $isRegional = str_contains($section['section'], 'regional');
-            [$ukColumn, $nameColumn, $hasRegionColumn] = $this->columns($table);
+            if ($ireland && $isRegional) {
+                continue; // This table lists UK-only regional alternates.
+            }
+            $grid = $this->html->cellGrid($table);
+            $headers = array_map($this->html->text(...), $grid[0] ?? []);
+            $nameColumn = $this->html->findColumn($headers, ['channel name']);
+            if ($nameColumn < 0) {
+                throw new RuntimeException('TV Channel Lists is missing a channel name column.');
+            }
 
             if ($isRegional) {
                 // Regional rows build rename/alias maps first; main entries are renamed after all rows are parsed.
@@ -63,103 +98,60 @@ class TvChannelListsSource extends AbstractChannelSource
                 continue;
             }
 
-            $parsed = [...$parsed, ...$this->standardRows($table, $ukColumn, $nameColumn, $hasRegionColumn, $tokens, $category, $rules)];
+            $parsed = [...$parsed, ...$this->standardRows($grid, $headers, $nameColumn, $ireland, $tokens, $category, $rules)];
         }
 
-        return $this->postProcessor->finish($parsed, $regionalRenames, $regionalAliases, $document);
+        return $this->postProcessor->finish($parsed, $regionalRenames, $regionalAliases);
     }
 
     /**
-     * @return array{0: int, 1: int, 2: bool}
+     * @param  list<list<DOMElement>>  $grid
+     * @param  list<string>  $headers
+     * @param  list<string>  $tokens
      */
-    private function columns(\DOMElement $table): array
+    private function standardRows(array $grid, array $headers, int $nameColumn, bool $ireland, array $tokens, string $category, array $rules): array
     {
-        $nameColumn = -1;
-        $ukColumn = 0;
-        $hasRegionColumn = false;
-
-        foreach (array_slice($this->html->rows($table), 0, 5) as $row) {
-            $column = 0;
-            foreach ($this->html->cells($row, 'th', 'td') as $cell) {
-                $text = strtolower($this->html->text($cell));
-                if (str_contains($text, 'channel name') && $nameColumn < 0) {
-                    $nameColumn = $column;
-                }
-
-                if (($nameColumn < 0 || $column < $nameColumn) && $text === 'uk') {
-                    $ukColumn = $column;
-                }
-
-                if (str_contains($text, 'epg') && (int) ($cell->getAttribute('colspan') ?: 1) >= 3) {
-                    $hasRegionColumn = true;
-                }
-
-                $column += max((int) ($cell->getAttribute('colspan') ?: 1), 1);
+        // A spanning EPG heading covers different sets of columns per genre.
+        // Resolve the market after expanding rowspans, including continuation rows.
+        $grouped = strtolower($headers[0] ?? '') === 'epg';
+        $columns = $grouped ? array_map($this->html->text(...), $grid[1] ?? []) : $headers;
+        $columns = array_map('strtolower', $columns);
+        $numberColumn = array_search($ireland ? 'ire' : 'uk', $columns, true);
+        if ($numberColumn === false) {
+            if (in_array('eng', $columns, true)) {
+                return []; // Hidden four-digit event services have no UK channel slot.
             }
+            throw new RuntimeException('TV Channel Lists is missing the selected EPG column.');
         }
 
-        return [$ukColumn, $nameColumn, $hasRegionColumn];
-    }
-
-    /**
-     * @param  array<int, string>  $tokens
-     * @param  array<string, mixed>  $rules
-     * @return array<int, array<string, mixed>>
-     */
-    private function standardRows(\DOMElement $table, int $ukColumn, int $nameColumn, bool $hasRegionColumn, array $tokens, string $category, array $rules): array
-    {
+        $regionColumn = $ireland ? -1 : $this->html->findColumn($columns, ['region']);
+        $notesColumn = $this->html->findColumn($headers, ['notes']);
         $rows = [];
-        $lastRowspanName = '';
-        $lastRowspanAlias = '';
-
-        foreach ($this->html->rows($table) as $row) {
-            // Continuation rows omit rowspanned columns, so they inherit the last channel name.
-            $cells = $this->html->cells($row, 'td');
-            if ($cells === []) {
+        foreach (array_slice($grid, $grouped ? 2 : 1) as $cells) {
+            $numberCell = $cells[$numberColumn] ?? null;
+            if (! $numberCell || ! preg_match('/^([1-9]\d{2})(?:\s*\([^)]*\))?$/D', $this->html->text($numberCell), $number)) {
                 continue;
             }
-
-            $isContinuation = count($cells) < 3;
-            if (! $isContinuation) {
-                $nameCell = $nameColumn >= 0 ? $this->html->logicalCell($cells, $nameColumn) : null;
-                if ($nameCell && $this->hasRowspan($nameCell)) {
-                    [$lastRowspanName, $lastRowspanAlias] = $this->extractLogicalName($cells, $nameColumn);
-                } else {
-                    $lastRowspanName = '';
-                    $lastRowspanAlias = '';
-                }
-            }
-
-            if ($isContinuation) {
-                if ($lastRowspanName === '') {
-                    continue;
-                }
-
-                $number = isset($cells[0]) ? $this->extractNumber($this->html->text($cells[0])) : null;
-                $name = $lastRowspanName;
-                $alias = $lastRowspanAlias;
-            } else {
-                $numberCell = $this->html->logicalCell($cells, $ukColumn) ?? $cells[0];
-                $number = $this->extractNumber($this->html->text($numberCell));
-                [$name, $alias] = $this->extractLogicalName($cells, $nameColumn);
-                if ($name === '') {
-                    $name = $lastRowspanName;
-                    $alias = $lastRowspanAlias;
-                }
-            }
-
-            if ($number === null || ! $this->regionApplies($cells, $isContinuation, $hasRegionColumn, $tokens, $rules)) {
+            if ($regionColumn >= 0 && isset($cells[$regionColumn])
+                && ! $this->regions->applies($this->html->text($cells[$regionColumn]), $tokens, $rules)) {
                 continue;
             }
-
-            $name = str_replace("\xc2\xa0", ' ', $name);
-            $name = preg_replace('/\{\{[^}]*\}\}/', '', preg_replace('/\s+/u', ' ', $name) ?? $name) ?? $name;
-            $name = trim($name, " \t\n\r\0\x0B.,:;");
-            if ($name === '' || strlen($name) > 60) {
-                continue;
+            $nameCell = $cells[$nameColumn] ?? null;
+            if (! $nameCell) {
+                throw new RuntimeException('TV Channel Lists has a numbered row without a name cell.');
             }
-
-            $rows[] = $this->entry($number, $name, $category, $alias !== '' ? [$alias] : []);
+            [$name, $alias] = $this->names->channel($nameCell);
+            // Two broadcasters can time-share one numbered service with an explicit EPG label.
+            if (isset($cells[$notesColumn]) && preg_match('/^Labelled (.+)$/D', $this->html->text($cells[$notesColumn]), $label)) {
+                $name = $label[1];
+            }
+            $name = UhdVariants::withoutBadge($name);
+            if ($name === '' || strlen($name) > 80) {
+                throw new RuntimeException('TV Channel Lists has an invalid numbered channel name.');
+            }
+            $entry = $this->entry((int) $number[1], $name, $category, $alias !== '' ? [$alias] : []);
+            $entry['_uhd'] = $nameCell->hasAttribute('data-uhd') || UhdVariants::isUhd($this->html->text($nameCell));
+            $rows[] = $entry;
         }
 
         return $rows;
@@ -171,7 +163,7 @@ class TvChannelListsSource extends AbstractChannelSource
      * @param  array<string, mixed>  $rules
      * @return array{0: array<int, array<string, mixed>>, 1: array<string, string>, 2: array<string, array<int, string>>}
      */
-    private function regionalRows(\DOMElement $table, int $nameColumn, array $regionValues, array $countryTokens, array $rules): array
+    private function regionalRows(DOMElement $table, int $nameColumn, array $regionValues, array $countryTokens, array $rules): array
     {
         $rows = [];
         $renames = [];
@@ -179,16 +171,17 @@ class TvChannelListsSource extends AbstractChannelSource
 
         foreach ($this->html->grid($table) as $gridRow) {
             // The resolved grid makes TVChannelLists regional rowspan/colspan rows behave like Python lists.
-            if (count($gridRow) < 3 || preg_match('/(\d{2,4})/', trim($gridRow[0]), $matches) !== 1) {
+            if (count($gridRow) < 3 || preg_match('/^([1-9]\d{2})$/D', trim($gridRow[0]), $matches) !== 1) {
                 continue;
             }
 
             $number = (int) $matches[1];
-            if ($number < 100 || $number > 999) {
+            $exclusion = strtolower(trim($gridRow[1] ?? ''));
+            if ($exclusion === '' && ! empty($gridRow[$nameColumn])) {
+                $rows[] = $this->entry($number, trim($gridRow[$nameColumn]), 'Entertainment');
+
                 continue;
             }
-
-            $exclusion = strtolower(trim($gridRow[1] ?? ''));
             if (! str_starts_with($exclusion, 'excl.')) {
                 continue;
             }
@@ -228,51 +221,5 @@ class TvChannelListsSource extends AbstractChannelSource
         }
 
         return [$rows, $renames, $aliases];
-    }
-
-    /**
-     * @param  array<int, \DOMElement>  $cells
-     * @return array{0: string, 1: string}
-     */
-    private function extractLogicalName(array $cells, int $nameColumn): array
-    {
-        $cell = $nameColumn >= 0 ? $this->html->logicalCell($cells, $nameColumn) : null;
-        if ($cell) {
-            [$name, $alias] = $this->names->channel($cell);
-            if ($name !== '') {
-                return [$name, $alias];
-            }
-        }
-
-        $logoCell = $nameColumn > 0 ? $this->html->logicalCell($cells, $nameColumn - 1) : null;
-        if ($logoCell) {
-            foreach ($logoCell->getElementsByTagName('span') as $span) {
-                $sortValue = $span->getAttribute('data-sort-value');
-                if ($sortValue !== '' && preg_match('/encode\|(.+?)(?:\s*!|\}\})/', $sortValue, $matches) === 1) {
-                    return [trim($matches[1]), ''];
-                }
-            }
-        }
-
-        return ['', ''];
-    }
-
-    /**
-     * @param  array<int, \DOMElement>  $cells
-     * @param  array<int, string>  $tokens
-     * @param  array<string, mixed>  $rules
-     */
-    private function regionApplies(array $cells, bool $isContinuation, bool $hasRegionColumn, array $tokens, array $rules): bool
-    {
-        if (! $hasRegionColumn || $tokens === []) {
-            return true;
-        }
-
-        $regionCell = $isContinuation ? ($cells[1] ?? null) : $this->html->logicalCell($cells, 1);
-        if (! $regionCell) {
-            return true;
-        }
-
-        return $this->regions->applies($this->html->text($regionCell), $tokens, $rules);
     }
 }

@@ -88,7 +88,7 @@ class SetupChecklistAction extends GuideLinkAction
         }
 
         $cache = $this->services->sourceCache();
-        $refresh = $this->services->sourceRefresh(cache: $cache);
+        $refresh = $this->services->sourceRefresh(cache: $cache)->forBatch();
         $outcomes = [];
 
         foreach ($this->services->profileRepository()->sourceRefreshPayloads($payload, $context) as $profilePayload) {
