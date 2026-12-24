@@ -20,6 +20,8 @@ use Illuminate\Database\Eloquent\Collection;
  */
 class ChannelRepository
 {
+    private const HEALTH_FIELDS = ['last_scrubber_live', 'stream_stats_probed_at'];
+
     /**
      * @return Collection<int, Channel>
      */
@@ -38,7 +40,7 @@ class ChannelRepository
             $query->with([
                 'failovers:id,channel_id,channel_failover_id',
                 'failovers.channelFailover' => fn ($query) => $query->select([
-                    'id', 'user_id', 'is_vod', 'enabled', ...ChannelAttributes::NAME_FIELDS,
+                    'id', 'user_id', 'is_vod', 'enabled', ...ChannelAttributes::NAME_FIELDS, ...self::HEALTH_FIELDS,
                 ]),
             ]);
         }
@@ -47,7 +49,9 @@ class ChannelRepository
             $query->where('enabled', true);
         }
 
-        return $query->get(ChannelAttributes::readColumns());
+        return $query->get($includeFailovers
+            ? [...ChannelAttributes::readColumns(), ...self::HEALTH_FIELDS]
+            : ChannelAttributes::readColumns());
     }
 
     /**
@@ -121,19 +125,9 @@ class ChannelRepository
      */
     public function failoverSummary(Channel $channel): array
     {
-        $failovers = $channel->relationLoaded('failovers')
-            ? $channel->failovers
-            : $channel->failovers()->with('channelFailover')->get();
-
-        $channels = [];
+        $channels = $this->validBackups($channel);
         $enabledTitles = [];
-        foreach ($failovers as $failover) {
-            $backup = $failover->channelFailover;
-            if (! $backup || $backup->is_vod || (int) $backup->user_id !== (int) $channel->user_id
-                || (int) $backup->id === (int) $channel->id) {
-                continue;
-            }
-            $channels[(int) $backup->id] = true;
+        foreach ($channels as $backup) {
             if ($backup->enabled) {
                 $enabledTitles[(int) $backup->id] = ChannelAttributes::title($backup);
             }
@@ -145,5 +139,25 @@ class ChannelRepository
             'enabled_ids' => array_keys($enabledTitles),
             'enabled_titles' => array_values($enabledTitles),
         ];
+    }
+
+    /** @return array<int, Channel> Distinct attached streams, including hidden backups. */
+    public function validBackups(Channel $channel): array
+    {
+        $failovers = $channel->relationLoaded('failovers')
+            ? $channel->failovers
+            : $channel->failovers()->with('channelFailover')->get();
+
+        $channels = [];
+        foreach ($failovers as $failover) {
+            $backup = $failover->channelFailover;
+            if (! $backup || $backup->is_vod || (int) $backup->user_id !== (int) $channel->user_id
+                || (int) $backup->id === (int) $channel->id) {
+                continue;
+            }
+            $channels[(int) $backup->id] = $backup;
+        }
+
+        return $channels;
     }
 }

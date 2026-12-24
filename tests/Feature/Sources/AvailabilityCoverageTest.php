@@ -10,6 +10,9 @@ use App\Models\Playlist;
 use AppLocalPlugins\GuideLink\Services\AvailabilityAnalyzer;
 use AppLocalPlugins\GuideLink\Services\ChannelMatcher;
 use AppLocalPlugins\GuideLink\Services\ChannelRepository;
+use AppLocalPlugins\GuideLink\Services\FailoverHistory;
+use AppLocalPlugins\GuideLink\Services\FailoverReport;
+use AppLocalPlugins\GuideLink\Services\ServiceIdentitySnapshot;
 use AppLocalPlugins\GuideLink\Services\WritePlanBuilder;
 use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
@@ -35,6 +38,28 @@ class AvailabilityCoverageTest extends PluginFeatureTestCase
         [$rows] = $this->coverage([$source], [$other, $generic], quarantined: [3 => (object) []]);
         $this->assertSame(2, $rows[0]['review_matches']);
         $this->assertSame(0, $rows[0]['enabled_matches']);
+    }
+
+    public function test_review_candidates_are_explained_once_and_cannot_create_a_backup(): void
+    {
+        $names = ['ITV1 Granada', 'ITV Granada'];
+        $source = ['number' => 103, 'name' => 'ITV1', 'category' => 'Entertainment', 'aliases' => $names,
+            'regional_names' => $names, 'stream_id' => '103.uk', 'guide_valid' => true];
+        $feeds = [
+            $this->channel(1, 'ITV Granada HD', true),
+            $this->channel(2, 'ITV 1 4K', false),
+            $this->channel(3, 'ITV 1', false),
+        ];
+        [$rows] = $this->coverage([$source], $feeds, quarantined: [2 => (object) []]);
+        $this->assertSame(['region_unverified' => [2, 3]], $rows[0]['review_reasons']);
+        $report = (new FailoverReport(new ChannelRepository, new FailoverHistory([], new ServiceIdentitySnapshot([]))))
+            ->build(new Collection($feeds), $rows, [], 0);
+        $this->assertSame(1, $report['summary']['without_backup_with_candidates']);
+        $this->assertSame(0, $report['summary']['attachments']);
+        $this->assertSame(103, $report['issues'][1]['source_number']);
+        $this->assertSame('no_backup_review_candidates', $report['issues'][1]['recommendation']);
+        $this->assertSame([1], array_keys($report['issues']));
+        $this->assertArrayNotHasKey('review_reasons', $report['issues'][1]);
     }
 
     public function test_stored_labels_alone_cannot_count_a_quarantined_stream_as_coverage(): void

@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Collection;
  * Excluded rows share display fields with matches, but have no matching/write
  * snapshots. Preservation reasons protect channels from quarantine as well.
  *
+ * @phpstan-import-type SourceEntry from ParsedSourceLoader
  * @phpstan-import-type ChannelReportRow from ChannelAttributes
  *
  * @phpstan-type ExcludedRow ChannelReportRow&array{
@@ -34,6 +35,37 @@ class ScopeFilter
     ];
 
     public function __construct(private readonly CountryRulesRepository $countryRules) {}
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  list<SourceEntry>  $sourceEntries
+     * @return array<string, mixed>
+     */
+    public function scopePayload(array $payload, array $sourceEntries): array
+    {
+        unset($payload['_managed_group_keys']);
+        if (! Options::bool($payload, [], 'include_managed_groups', ProfileDefaults::bool('include_managed_groups'))) {
+            return $payload;
+        }
+
+        $prefixes = Options::list($payload, [], 'include_group_prefixes', ProfileDefaults::list('include_group_prefixes'));
+        if ($prefixes === []) {
+            return $payload;
+        }
+
+        $categories = [];
+        foreach ($sourceEntries as $entry) {
+            $category = (string) $entry['category'];
+            if ($category !== '') {
+                $categories[GroupIdentity::key($category)] = true;
+            }
+        }
+
+        return [
+            ...$payload,
+            '_managed_group_keys' => array_keys($categories),
+        ];
+    }
 
     /**
      * @param  Collection<int, Channel>  $channels

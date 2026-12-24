@@ -14,7 +14,7 @@ and keeps their names, numbers, and groups aligned with provider listings.
 - Configure recurring native EPG Maps after matching names to the numbered lineup; m3u-editor maintains EPG associations and programme-guide logo preferences.
 - Choose EPG or provider logos while retaining custom logo overrides.
 - Keep managed groups stable through imports and optionally disable channels and provider groups without confirmed matches.
-- Check channel availability and failover coverage.
+- Check channel availability, lost backups, saved stream health and stale measurements.
 - Configure m3u-editor's native auto-merge and scrubber settings.
 - Protect guide order and channel numbers with profile-managed playlist defaults, with per-setting previews and sorting-conflict reports. Defaults keep group order, disable automatic numbering and enable future live-channel imports; saved overrides remain available.
 

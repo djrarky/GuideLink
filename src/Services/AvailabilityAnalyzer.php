@@ -24,17 +24,19 @@ class AvailabilityAnalyzer
      * @param  Collection<int, Channel>  $channels
      * @param  array<int, true>  $scrubberChannelIds
      * @param  array<int, FailoverSummary>|null  $failoverSummaries  Summaries from this report's loaded channels.
+     * @param  array<int, array<string, mixed>>  $issues  Sparse failover findings by primary.
      * @return array<int, array<string, mixed>>
      */
-    public function channelRows(Playlist $playlist, Collection $channels, array $scrubberChannelIds, ?array $failoverSummaries = null): array
+    public function channelRows(Playlist $playlist, Collection $channels, array $scrubberChannelIds, ?array $failoverSummaries = null, array $issues = []): array
     {
         return $channels
-            ->map(function (Channel $channel) use ($playlist, $scrubberChannelIds, $failoverSummaries): array {
+            ->map(function (Channel $channel) use ($playlist, $scrubberChannelIds, $failoverSummaries, $issues): array {
                 $failovers = $failoverSummaries[$channel->id] ?? $this->channels->failoverSummary($channel);
                 $scrubberFlagged = isset($scrubberChannelIds[(int) $channel->id]);
 
                 return [
                     ...ChannelAttributes::reportRow($playlist, $channel),
+                    ...($issues[$channel->id] ?? []),
                     'enabled' => (bool) $channel->enabled,
                     'scrubber_flagged' => $scrubberFlagged,
                     'failover_total' => $failovers['total'],
@@ -49,14 +51,22 @@ class AvailabilityAnalyzer
 
     /**
      * @param  array<int, array<string, mixed>>  $channelRows
+     * @param  array<int, mixed>  $intentional  Attached backups and quarantines keyed by channel ID.
      * @return array<string, mixed>
      */
-    public function summary(Playlist $playlist, array $channelRows): array
+    public function summary(Playlist $playlist, array $channelRows, array $intentional = []): array
     {
         $statusCounts = array_count_values(array_map(
             fn (array $row): string => (string) $row['status'],
             $channelRows,
         ));
+
+        $unexpected = 0;
+        foreach ($channelRows as $row) {
+            if ($row['status'] === 'disabled_no_fallback' && ! isset($intentional[$row['channel_id']])) {
+                $unexpected++;
+            }
+        }
 
         return [
             'playlist' => [
@@ -71,6 +81,7 @@ class AvailabilityAnalyzer
                 'primary_disabled_with_enabled_fallback' => $statusCounts['primary_disabled_with_enabled_fallback'] ?? 0,
                 'scrubber_disabled_no_fallback' => $statusCounts['scrubber_disabled_no_fallback'] ?? 0,
                 'disabled_no_fallback' => $statusCounts['disabled_no_fallback'] ?? 0,
+                'unexplained_disabled_no_fallback' => $unexpected,
             ],
         ];
     }
@@ -126,6 +137,8 @@ class AvailabilityAnalyzer
                 'source_stream_id' => $source['stream_id'] ?? '',
                 'status' => $status,
                 'recommendation' => $this->sourceCoverageRecommendation($status),
+                '_confirmed_ids' => array_map(fn (array $match): int => (int) $match['channel']->id, $confirmed),
+                ...($review ? ['review_reasons' => $this->reviewReasons($review)] : []),
                 'matched_channel_ids' => $this->joinedChannelField($confirmed, 'id'),
                 'matched_channel_titles' => $this->joinedChannelField($confirmed, 'title'),
                 'review_channel_ids' => $this->joinedChannelField($review, 'id'),
@@ -193,7 +206,7 @@ class AvailabilityAnalyzer
      * @param  array<string, int|float>  $thresholds
      * @param  array<string, mixed>  $rules
      * @param  array<int, object>  $quarantined
-     * @return array<int, array<int, array{channel: Channel, decision: string, score: int, matched_on: string}>>
+     * @return array<int, array<int, array{channel: Channel, decision: string, score: int, matched_on: string, reason: string}>>
      */
     private function matchesBySourceNumber(array $sourceEntries, Collection $channels, array $thresholds, array $rules, ?PluginExecutionContext $context, array $quarantined, ?ServiceIdentitySnapshot $identities): array
     {
@@ -211,6 +224,7 @@ class AvailabilityAnalyzer
                 'decision' => (string) $result['decision'],
                 'score' => (int) $result['score'],
                 'matched_on' => (string) ($result['matched_on'] ?? ''),
+                'reason' => ($result['exclusion_reason'] ?? '') ?: $result['review_reason'],
             ];
         }
 
@@ -227,6 +241,17 @@ class AvailabilityAnalyzer
         }
 
         return $matches;
+    }
+
+    /** @return array<string, list<int>> One explanation per distinct review reason. */
+    private function reviewReasons(array $matches): array
+    {
+        $reasons = [];
+        foreach ($matches as $match) {
+            $reasons[$match['reason']][] = (int) $match['channel']->id;
+        }
+
+        return $reasons;
     }
 
     private function sourceCoverageStatus(array $coverage): string
@@ -252,7 +277,7 @@ class AvailabilityAnalyzer
     }
 
     /**
-     * @param  array<int, array{channel: Channel, decision: string, score: int, matched_on: string}>  $matches
+     * @param  array<int, array{channel: Channel, decision: string, score: int, matched_on: string, reason: string}>  $matches
      * @param  array<int, true>  $scrubberChannelIds
      * @param  array<int, FailoverSummary>|null  $failoverSummaries
      * @return array{enabled: int, disabled: int, scrubber: int, failover_titles: array<int, string>, failover_ids: array<int, int>}
@@ -289,7 +314,7 @@ class AvailabilityAnalyzer
     }
 
     /**
-     * @param  array<int, array{channel: Channel, decision: string, score: int, matched_on: string}>  $matches
+     * @param  array<int, array{channel: Channel, decision: string, score: int, matched_on: string, reason: string}>  $matches
      */
     private function joinedChannelField(array $matches, string $field): string
     {

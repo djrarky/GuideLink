@@ -55,6 +55,27 @@ class MatchingSafetyTest extends PluginFeatureTestCase
         }
     }
 
+    public function test_only_a_separate_trailing_backup_marker_is_ignored_after_quality_badges(): void
+    {
+        $countries = new CountryRulesRepository;
+        foreach (['(BK)', '(bk) HD', '(BK) ᴴᴰ ◉'] as $suffix) {
+            $result = $this->match(['title' => 'UK: Discovery Channel '.$suffix]);
+            $this->assertSame('auto_apply', $result['decision']);
+            $this->assertSame('discovery.uk', $result['source']['stream_id']);
+        }
+        $alias = $this->match(['title' => 'DISC CHNL (BK) HD'], ['DISC CHNL' => [5 => 'Provider names']]);
+        $this->assertSame('auto_apply', $alias['decision']);
+        $this->assertSame([5 => 'Provider names'], $alias['alias_sets']);
+
+        foreach (['BK News', 'News BK', 'News(BK)', 'News (BK) Extra', '(BK)'] as $name) {
+            $this->assertSame(strtoupper($name), $countries->normalize($name));
+        }
+        foreach (['Discovery Channel 2', 'Discovery Channel +1'] as $name) {
+            $result = $this->match(['title' => $name.' (BK) HD']);
+            $this->assertNotContains($result['decision'], ['auto_apply', 'fingerprint']);
+        }
+    }
+
     public function test_explicit_aliases_allow_different_digits_but_keep_timeshift_guards(): void
     {
         foreach (['DISC CHNL' => 'auto_apply', 'DISC CHNL +1' => 'needs_review', 'DISC CHNL 2' => 'auto_apply'] as $alias => $decision) {

@@ -393,6 +393,12 @@ targets shared by custom and bundled sets. Matching reuses normalized channel
 names and skips fuzzy scoring for guide-only fallbacks, which require an exact
 or structured match.
 
+Matching ignores a separate `(BK)` suffix after removing quality badges.
+For example, `Harbour News (BK) HD` matches `Harbour News`. Bare `BK`,
+markers inside a name, channel numbers and timeshift suffixes keep their
+usual meaning. The marker alone cannot release a feed from quarantine
+or assign a backup rank.
+
 Channel preparation loads only the fields needed for matching, reporting and
 concurrent-edit checks. Availability reports share failover summaries between
 channel status and source coverage. Setup checks reuse the validated source
@@ -494,6 +500,41 @@ matches count towards coverage; uncertain suggestions are listed separately as
 review candidates. An enabled suggestion cannot hide a confirmed disabled match.
 Sync summaries likewise count each source once, separating confirmed matches,
 review-only suggestions and sources with no match.
+
+**Check Channels** also reports how many enabled channels have zero, one or
+multiple attached backups, including hidden entries. The summary separates
+attachments from distinct backups when several channels share a stream.
+It uses the last saved scrubber result to distinguish failed and unchecked
+feeds. An old quality measurement alone does not imply a playback failure.
+The profile's measurement age sets the stale threshold. Zero turns off the
+age comparison. Missing measurements are counted separately. The report
+never opens streams or queues refreshes.
+
+In **Data → Results**, inspect the **Reason** and **Details** on existing
+`availability` rows. A channel with several issues shows one reason and
+retains the other findings in details.
+
+| Reason | What to check |
+|---|---|
+| `no_backup` | The primary has no attached backup. |
+| `no_backup_review_candidates` | Find the corresponding source number in `source_coverage`. Its `review_reasons` groups candidate IDs by reason. Verify provider labels before changing mappings. |
+| `lost_last_backup` | The last backup disappeared during or after the latest sync. Check `last_coverage` for the previous run and backup count. |
+| `primary_failed`, `backup_failed` or `all_backups_failed` | Inspect the saved health results and the affected IDs. A failed link can still be attached. |
+| `primary_unchecked` or `backup_unchecked` | There is no saved health result for one or more feeds. |
+| `review_measurements` | Inspect the stream IDs with missing or stale measurements. Only eligible confirmed streams can enter the scheduled refresh batch. |
+
+The first successful **Run Sync** on this version establishes the backup
+baseline. **Preview Sync** and **Check Channels** never advance it. Checks
+compare the last two retained applied syncs for the playlist and require
+the same source, region and guide. A promoted backup can identify its group.
+A missing or incompatible baseline leaves an unprotected channel unassessed
+for loss. The current backup count is still available.
+
+The channel inventory includes every live channel. Source matching now uses
+the same profile scope as sync. The disabled-channel totals still include
+hidden and quarantined entries. The warning for disabled channels without
+fallbacks excludes attached backups of enabled primaries and quarantined
+feeds.
 
 New defaults do not overwrite explicitly saved profile choices. Change a profile
 in **Data → Profiles**, then use Preview Sync / Run Sync to apply its settings.
@@ -938,7 +979,7 @@ records from changes to playlist data, native settings, and saved report rows.
 
 | Action | Writes data | Use |
 | --- | --- | --- |
-| Check Channels | Run results only | Reports disabled primaries, failover coverage, scrubber context, and source coverage using the playlist's assigned profile. |
+| Check Channels | Run results only | Reports backup gaps and losses, saved health, measurement age and in-scope source coverage. |
 | Preview Sync | Cache and run results only | Previews native settings, matching, groups, logos, quarantine, affected links and optional measurement batches. Final primary selection uses current health and native state after metadata is applied. |
 | Run Sync | Native settings, metadata/groups, quarantine, primary/backup state, cache and run results | Applies the profile, metadata and quarantine, then recovers confirmed matches using native primary selection and failover records. Requires confirmation. Can queue optional stream measurements after success. |
 | Preview Alias Set | Run history only | Lists guide targets and alternative names for a saved bundled or custom set, including disabled entries. |

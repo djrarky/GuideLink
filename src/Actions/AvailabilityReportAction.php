@@ -4,8 +4,11 @@ namespace AppLocalPlugins\GuideLink\Actions;
 
 use App\Plugins\Support\PluginActionResult;
 use App\Plugins\Support\PluginExecutionContext;
+use AppLocalPlugins\GuideLink\Services\FailoverHistory;
+use AppLocalPlugins\GuideLink\Services\FailoverReport;
 use AppLocalPlugins\GuideLink\Support\Options;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
+use AppLocalPlugins\GuideLink\Support\ProfileSettings;
 
 class AvailabilityReportAction extends GuideLinkAction
 {
@@ -56,37 +59,46 @@ class AvailabilityReportAction extends GuideLinkAction
         ]);
 
         $failoverSummaries = $channelRepository->failoverSummaries($channels);
-        $channelRows = $analyzer->channelRows($playlist, $channels, $scrubberChannelIds, $failoverSummaries);
-        $summary = [
-            ...$analyzer->summary($playlist, $channelRows),
-            'source_coverage' => null,
-        ];
-
+        $quarantined = $this->services->channelQuarantine()->states($playlist, $context);
         $sourceCoverageRows = null;
         $guide = $guideMaps->resolve($payload, $context);
         $sourceEntries = $parsedSourceLoader->entries($payload, $context, $guide['map'], $guide['aliases']);
 
+        $identities = $this->services->serviceIdentities()->prepare($playlist, $payload, $guide, $sourceEntries, $context);
         if ($sourceEntries !== []) {
             $context->checkpoint(60, 'Checking canonical scraper source coverage.');
 
+            $scope = $this->services->scopeFilter($countryRules);
+            $included = $scope->split($playlist, $channels, $scope->scopePayload($payload, $sourceEntries), [], $rules)['included'];
             $sourceCoverageRows = $analyzer->sourceCoverageRows(
                 $playlist,
                 $sourceEntries,
-                $channels,
+                $included,
                 $scrubberChannelIds,
                 $matcher->thresholds($payload, []),
                 $rules,
                 $context,
                 $failoverSummaries,
-                $this->services->channelQuarantine()->states($playlist, $context),
-                $this->services->serviceIdentities()->prepare($playlist, $payload, $guide, $sourceEntries, $context),
+                $quarantined,
+                $identities,
             );
-            $summary['source_coverage'] = $analyzer->sourceCoverageSummary($sourceCoverageRows);
         }
 
-        if (($summary['availability']['disabled_no_fallback'] ?? 0) > 0) {
+        $history = new FailoverHistory($payload, $identities);
+        $report = (new FailoverReport($channelRepository, $history))->build(
+            $channels, $sourceCoverageRows ?? [], $history->recent($playlist, $context), ProfileSettings::probeMaxAgeDays($payload),
+        );
+        $channelRows = $analyzer->channelRows($playlist, $channels, $scrubberChannelIds, $failoverSummaries, $report['issues']);
+        $summary = [
+            ...$analyzer->summary($playlist, $channelRows, $quarantined + $report['backups']),
+            'source_coverage' => $sourceCoverageRows === null ? null : $analyzer->sourceCoverageSummary($sourceCoverageRows),
+            'failover' => $report['summary'],
+        ];
+
+        $unexpected = $summary['availability']['unexplained_disabled_no_fallback'];
+        if ($unexpected > 0) {
             $context->warning('Disabled live channels without enabled failover coverage were found.', [
-                'channels' => $summary['availability']['disabled_no_fallback'],
+                'channels' => $unexpected,
             ]);
         }
 
@@ -105,8 +117,14 @@ class AvailabilityReportAction extends GuideLinkAction
             'run_results' => $resultDetails,
         ], log: true);
 
+        $loss = $summary['failover']['baseline_runs'] === []
+            ? 'No sync baseline yet.'
+            : $summary['failover']['lost_last_backup'].' lost their last backup.';
+
         return PluginActionResult::success(
-            "Availability report completed for {$playlist->name}: {$summary['availability']['enabled']} enabled, {$summary['availability']['disabled']} disabled.",
+            "Availability report completed for {$playlist->name}: {$summary['availability']['enabled']} enabled, {$summary['availability']['disabled']} disabled. "
+            ."{$summary['failover']['without_backup']} without backups, {$summary['failover']['failed_backups']} failed backups, "
+            ."{$summary['failover']['stale_measurements']} stale and {$summary['failover']['missing_measurements']} missing measurements. {$loss}",
             [
                 ...$summary,
                 'totals' => $summary['availability'],

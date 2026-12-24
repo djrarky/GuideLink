@@ -10,6 +10,7 @@ use App\Models\Group;
 use App\Models\Playlist;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 
 class ProfileReportingAndScopeTest extends PluginFeatureTestCase
 {
@@ -91,5 +92,16 @@ class ProfileReportingAndScopeTest extends PluginFeatureTestCase
         $this->assertTrue($restricted->success, $restricted->summary);
         $this->assertSame(0, $restricted->data['matching']['in_scope_channels']);
         $this->assertSame(['group_prefix' => 1, 'group_preserved' => 1], $restricted->data['matching']['excluded_by_reason']);
+
+        $check = $this->runGuideLinkAction('availability_report', [
+            'playlist_id' => $playlist->id, 'include_group_prefixes' => ['UK|'],
+        ], $context);
+        $this->assertSame(2, $check->data['availability']['enabled']);
+        $this->assertSame(1, $check->data['source_coverage']['no_iptv_match']);
+        $this->assertSame(0, $check->data['failover']['without_backup_with_candidates']);
+        $this->assertSame(3, $check->data['run_results']['rows']);
+        $details = DB::table('plugin_guidelink_results')->where('result_type', 'source_coverage')->value('details');
+        $this->assertArrayNotHasKey('_confirmed_ids', json_decode($details, true));
+        $this->assertArrayNotHasKey('review_reasons', json_decode($details, true));
     }
 }

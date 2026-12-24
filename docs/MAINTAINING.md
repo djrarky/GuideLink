@@ -110,6 +110,25 @@ distinct link IDs because two held endpoints can share a link. Keep stable
 rebrands in alias data. A seasonal label or a number alone cannot establish
 continuity.
 
+### Failover reporting
+
+`AvailabilityReportAction` uses the shared scope filter and matcher once.
+`ChannelRepository::validBackups` applies the same ownership, live type,
+self-reference and distinct-ID checks to availability and history.
+`FailoverReport` adds only findings to the existing channel rows. Review
+reasons are grouped once per source. The internal confirmed ID index is
+discarded by `RunResultRepository` before storage.
+
+`FailoverHistory` re-reads enabled channels after recovery. It stores one
+`failover_snapshot` result per applied playlist with source scope, service
+digests and attached IDs. The digest covers position, stream ID and the Sky
+service ID when present. Without a stream ID it also requires the same
+primary. Comparisons require a shared group member. Failed, cancelled and
+preview runs cannot provide a baseline. A snapshot failure produces a
+warning without failing a successful sync. The run foreign key deletes the
+snapshot when the host prunes its parent. There is no separate history
+table, per-stream logging or scheduled task.
+
 ### Service identity history
 
 `GuideMapService` reads the imported icon and original label alongside the

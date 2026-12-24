@@ -4,7 +4,7 @@ namespace AppLocalPlugins\GuideLink\Actions;
 
 use App\Plugins\Support\PluginActionResult;
 use App\Plugins\Support\PluginExecutionContext;
-use AppLocalPlugins\GuideLink\Support\GroupIdentity;
+use AppLocalPlugins\GuideLink\Services\FailoverHistory;
 use AppLocalPlugins\GuideLink\Support\Options;
 use AppLocalPlugins\GuideLink\Support\PrimaryOrder;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
@@ -91,7 +91,7 @@ class SyncPlaylistAction extends GuideLinkAction
         ], log: true);
 
         $channels = $channelRepository->liveChannels($playlist, true, includeFailovers: false);
-        $scopePayload = $this->scopePayload($payload, $sourceEntries);
+        $scopePayload = $scopeFilter->scopePayload($payload, $sourceEntries);
         $scope = $scopeFilter->split($playlist, $channels, $scopePayload, [], $rules);
         $groupsByName = $channelRepository->groupsByName($playlist);
         $groupPlan = $groupSync->plan($sourceEntries, $groupsByName, $payload);
@@ -342,6 +342,14 @@ class SyncPlaylistAction extends GuideLinkAction
             $identities, $matchRows, $applied, $context, $runResults,
         );
 
+        if (! $context->dryRun) {
+            try {
+                (new FailoverHistory($payload, $identities))->record($playlist, $channelRepository, $runResults, $context);
+            } catch (\Throwable $exception) {
+                $context->warning('Could not save failover history for Check Channels.', ['exception' => $exception::class]);
+            }
+        }
+
         $context->checkpoint(100, $context->dryRun ? 'Sync playlist preview completed.' : 'Sync playlist apply completed.', [
             'matching' => $summary['matching'],
             'writes' => $summary['writes'],
@@ -372,37 +380,6 @@ class SyncPlaylistAction extends GuideLinkAction
         };
 
         return PluginActionResult::success($message, [...$data, 'progress' => 100]);
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     * @param  list<SourceEntry>  $sourceEntries
-     * @return array<string, mixed>
-     */
-    private function scopePayload(array $payload, array $sourceEntries): array
-    {
-        unset($payload['_managed_group_keys']);
-        if (! Options::bool($payload, [], 'include_managed_groups', ProfileDefaults::bool('include_managed_groups'))) {
-            return $payload;
-        }
-
-        $prefixes = Options::list($payload, [], 'include_group_prefixes', ProfileDefaults::list('include_group_prefixes'));
-        if ($prefixes === []) {
-            return $payload;
-        }
-
-        $categories = [];
-        foreach ($sourceEntries as $entry) {
-            $category = (string) $entry['category'];
-            if ($category !== '') {
-                $categories[GroupIdentity::key($category)] = true;
-            }
-        }
-
-        return [
-            ...$payload,
-            '_managed_group_keys' => array_keys($categories),
-        ];
     }
 
     /**

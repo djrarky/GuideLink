@@ -124,6 +124,9 @@ class CountryRulesRepository
 
         $value = preg_replace($rules['noise_pattern'] ?? self::noisePattern($rules['noise_tokens'] ?? []), ' ', $value) ?? $value;
         $value = trim((string) preg_replace('/\s+/', ' ', $value));
+        // A provider may append a backup marker before the quality badge.
+        // Keep bare BK and markers embedded in a channel name.
+        $value = preg_replace('/\s+\(BK\)$/u', '', $value) ?? $value;
         $value = $this->substitute($value, $rules['canonical_subs'] ?? []);
 
         $value = self::normalizeSeparators($value, $rules);

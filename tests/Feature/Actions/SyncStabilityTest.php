@@ -137,6 +137,120 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertSame('Legacy group', ChannelAttributes::groupName($projected->find($legacy->id)));
     }
 
+    public function test_checks_compare_completed_syncs_without_writing_a_baseline_or_rebuilding_links(): void
+    {
+        [$context, $playlist] = $this->configured();
+        $primary = $this->channel($playlist, ['last_scrubber_live' => true]);
+        $backup = $this->channel($playlist, ['enabled' => false, 'last_scrubber_live' => true]);
+        $snapshots = DB::table(RunResultRepository::TABLE)->where('result_type', 'failover_snapshot');
+        $this->sync($this->previewContext($context), $playlist);
+        $this->assertSame(0, $snapshots->count());
+        $this->sync($context, $playlist);
+        $this->assertSame(1, $snapshots->count());
+        $first = $context->run->id;
+        $this->assertTrue($primary->refresh()->enabled);
+        $this->assertFalse($backup->refresh()->enabled);
+        $this->assertStringNotContainsString('BBC One', $snapshots->value('details'));
+
+        $check = function () use ($context, $playlist): array {
+            $run = $context->plugin->runs()->create([
+                'action' => 'availability_report', 'dry_run' => true, 'status' => 'running',
+                'invocation_type' => 'action', 'trigger' => 'test',
+            ]);
+            $report = new PluginExecutionContext($context->plugin, $run, 'test', true, null, $context->user, []);
+            $result = $this->runGuideLinkAction('availability_report', ['playlist_id' => $playlist->id], $report);
+            $this->assertTrue($result->success, $result->summary);
+            $this->assertSame(['availability' => 2, 'source_coverage' => 1], $result->data['run_results']['by_type']);
+
+            return $result->data['failover'];
+        };
+        $this->assertSame([], $check()['baseline_runs']);
+        $context->run->update(['status' => 'completed']);
+        $this->assertSame(1, $check()['hidden_attachments']);
+        ChannelFailover::where('channel_id', $primary->id)->delete();
+        $this->assertSame(1, $check()['lost_last_backup']);
+        $this->assertDatabaseHas(RunResultRepository::TABLE, [
+            'result_type' => 'availability', 'channel_id' => $primary->id, 'reason' => 'lost_last_backup',
+        ]);
+        $this->assertDatabaseCount('channel_failovers', 0);
+        $this->assertSame(1, $snapshots->count());
+
+        // A promotion still identifies the original group. Reusing its slot does not.
+        $primary->updateQuietly(['enabled' => false]);
+        $backup->updateQuietly(['enabled' => true]);
+        $this->assertSame(1, $check()['lost_last_backup']);
+        $backup->updateQuietly(['stream_id_custom' => 'different']);
+        $this->assertSame(0, $check()['lost_last_backup']);
+        $backup->updateQuietly(['stream_id_custom' => 'bbc.one', 'enabled' => false]);
+        $primary->updateQuietly(['enabled' => true]);
+
+        // A loss during an apply remains visible until a second clean sync.
+        $backup->updateQuietly([
+            'title' => 'Other service', 'name' => 'Other service', 'title_custom' => null,
+            'name_custom' => null, 'stream_id_custom' => null, 'channel' => null,
+        ]);
+        foreach (['failed', 'completed', 'completed'] as $index => $status) {
+            $run = $context->plugin->runs()->create([
+                'action' => 'apply_sync_playlist', 'dry_run' => false, 'status' => 'running',
+                'invocation_type' => 'action', 'trigger' => 'test',
+            ]);
+            $this->sync(new PluginExecutionContext($context->plugin, $run, 'test', false, null, $context->user, []), $playlist);
+            $run->update(['status' => $status]);
+            $comparison = $check();
+            $this->assertSame($index === 2 ? 0 : 1, $comparison['lost_last_backup'], json_encode($comparison));
+            if ($index === 0) {
+                $this->assertSame([$first], $comparison['baseline_runs']);
+            }
+        }
+        $this->settings(['region' => 'different']);
+        $this->assertSame([], $check()['baseline_runs']);
+    }
+
+    public function test_check_channels_reports_saved_health_and_age_once_per_stream_with_sparse_results(): void
+    {
+        $this->freezeTime();
+        [$context, $playlist] = $this->configured(['stream_probe_max_age_days' => 30]);
+        $primary = $this->channel($playlist, ['last_scrubber_live' => true, 'stream_stats_probed_at' => now()->subDays(30)]);
+        $second = $this->channel($playlist, ['last_scrubber_live' => false, 'stream_stats_probed_at' => now()->subDays(31)]);
+        $solo = $this->channel($playlist, ['last_scrubber_live' => true, 'stream_stats_probed_at' => now()]);
+        $failed = $this->channel($playlist, ['enabled' => false, 'last_scrubber_live' => false, 'stream_stats_probed_at' => now()->subDays(40)]);
+        $unchecked = $this->channel($playlist, ['enabled' => false, 'last_scrubber_live' => null, 'stream_stats_probed_at' => null]);
+        $hidden = $this->channel($playlist, ['enabled' => false, 'last_scrubber_live' => true, 'stream_stats_probed_at' => now()]);
+        foreach ([[$primary, $failed], [$primary, $unchecked], [$primary, $hidden], [$second, $failed]] as [$owner, $backup]) {
+            ChannelFailover::create(['user_id' => $context->user->id, 'channel_id' => $owner->id, 'channel_failover_id' => $backup->id]);
+        }
+        $report = $this->runGuideLinkAction('availability_report', ['playlist_id' => $playlist->id], $this->previewContext($context));
+        $this->assertTrue($report->success, $report->summary);
+        $stats = $report->data['failover'];
+        foreach ([
+            'primaries' => 3, 'without_backup' => 1, 'one_backup' => 1, 'multiple_backups' => 1,
+            'uncompared_without_backup' => 1, 'lost_last_backup' => 0, 'hidden_attachments' => 4,
+            'distinct_backups' => 3, 'failed_backups' => 1, 'unchecked_backups' => 1, 'failed_primaries' => 1,
+            'all_backups_failed' => 1, 'distinct_streams' => 6, 'stale_measurements' => 2, 'stale_backups' => 1,
+            'stale_primaries' => 1, 'missing_measurements' => 1,
+        ] as $key => $expected) {
+            $this->assertSame($expected, $stats[$key], $key);
+        }
+        $this->assertSame(0, $report->data['availability']['unexplained_disabled_no_fallback']);
+        $rows = DB::table(RunResultRepository::TABLE)->where('result_type', 'availability')->pluck('details', 'channel_id');
+        $this->assertCount(6, $rows);
+        $details = json_decode($rows[$primary->id], true);
+        $this->assertSame([$failed->id], $details['failed_backups']);
+        $this->assertSame([$failed->id], $details['stale_measurements']);
+        $this->assertSame([$unchecked->id], $details['unchecked_backups']);
+        $this->assertSame([$unchecked->id], $details['missing_measurements']);
+        $this->assertSame('no_backup', json_decode($rows[$solo->id], true)['recommendation']);
+        $this->assertArrayNotHasKey('recommendation', json_decode($rows[$hidden->id], true));
+        $this->assertStringNotContainsString('stream_stats', $rows[$primary->id]);
+        $this->assertDatabaseCount('channel_failovers', 4);
+        $this->assertFalse($failed->refresh()->enabled);
+        $this->settings(['stream_probe_max_age_days' => 0]);
+        $again = $this->runGuideLinkAction('availability_report', ['playlist_id' => $playlist->id], $this->previewContext($context));
+        $this->assertSame(0, $again->data['failover']['stale_measurements']);
+        Bus::assertNotDispatched(ProbeChannelStreamsChunk::class);
+        Http::assertNothingSent();
+    }
+
     public function test_upgrade_restores_legacy_groups_and_repairs_disabled_backups_without_enabling_them(): void
     {
         [$context, $playlist] = $this->configured();
