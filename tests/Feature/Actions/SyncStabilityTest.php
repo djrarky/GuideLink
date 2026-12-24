@@ -445,7 +445,8 @@ class SyncStabilityTest extends PluginFeatureTestCase
 
     public function test_an_equal_lower_id_backup_cannot_displace_the_primary_during_sync_or_native_rebuild(): void
     {
-        [$context, $playlist] = $this->configured();
+        // The retired profile field must never suppress live stream ordering.
+        [$context, $playlist] = $this->configured(['auto_merge_merge_key' => 'tmdb_id']);
         $video = fn (int $width, int $height): array => [['stream' => compact('width', 'height') + ['codec_type' => 'video']]];
         $common = ['channel' => 101, 'sort' => 101, 'catchup' => '1', 'last_scrubber_live' => true,
             'stream_id_custom' => 'bbc.one', 'stream_stats' => $video(1920, 1080)];
@@ -454,6 +455,7 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->sync($this->previewContext($context), $playlist);
         $this->assertEquals(101, $backup->refresh()->sort);
         $this->sync($context, $playlist);
+        $this->assertArrayNotHasKey('merge_key', $playlist->refresh()->auto_merge_config);
 
         $rebuild = function (Channel $winner, Channel $other) use ($playlist): void {
             $this->assertEquals(101, $winner->refresh()->sort);

@@ -53,7 +53,6 @@ final class ProfileDefaults
         'auto_merge_deactivate_failover' => ['default' => true, 'manifest' => true],
         'auto_merge_new_channels_only' => ['default' => false, 'manifest' => true],
         'auto_merge_force_complete_remerge' => ['default' => true, 'manifest' => true],
-        'auto_merge_merge_key' => ['default' => 'stream_id', 'manifest' => true],
         'auto_merge_check_resolution' => ['default' => true, 'manifest' => true],
         'stream_probe_max_age_days' => ['default' => 0, 'manifest' => true],
         'auto_merge_prefer_catchup_as_primary' => ['default' => true, 'manifest' => true],

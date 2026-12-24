@@ -12,6 +12,7 @@ use AppLocalPlugins\GuideLink\Support\Options;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
 use AppLocalPlugins\GuideLink\Support\ProfileSettings;
 use AppLocalPlugins\GuideLink\Support\RunProgress;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -41,12 +42,12 @@ class AutoMergeSetupService
      *     failover_playlist_ids:array<int, int>,
      *     playlist_ids:array<int, int>,
      *     deactivate_failover:bool,
-     *     merge_key:string,
      *     new_channels_only:bool,
      *     force_complete_remerge:bool,
      *     check_resolution:bool,
      *     prefer_catchup_as_primary:bool,
-     *     exclude_disabled_groups:bool
+     *     exclude_disabled_groups:bool,
+     *     scrubber_aware_master_selection:bool
      * }
      */
     public function desiredConfig(Playlist $playlist, array $payload, PluginExecutionContext $context): array
@@ -68,7 +69,6 @@ class AutoMergeSetupService
             'failover_playlist_ids' => $failoverPlaylistIds,
             'playlist_ids' => array_values(array_unique([(int) $playlist->id, $preferredPlaylistId, ...$failoverPlaylistIds])),
             'deactivate_failover' => $settings['auto_merge_deactivate_failover'],
-            'merge_key' => $settings['auto_merge_merge_key'],
             'new_channels_only' => $settings['auto_merge_new_channels_only'],
             'force_complete_remerge' => $settings['auto_merge_force_complete_remerge'],
             'check_resolution' => $settings['auto_merge_check_resolution'],
@@ -114,13 +114,6 @@ class AutoMergeSetupService
                 $this->integerList($actualConfig['failover_playlists'] ?? []),
                 $desired['failover_playlist_ids'],
                 'Configure the playlists that native auto-merge should use as failover sources.',
-            ),
-            $this->checkRow(
-                'merge_key',
-                'Merge key',
-                (string) ($actualConfig['merge_key'] ?? 'stream_id'),
-                $desired['merge_key'],
-                'Use stream IDs for live-channel failover matching.',
             ),
             $this->checkRow(
                 'new_channels_only',
@@ -177,7 +170,7 @@ class AutoMergeSetupService
                 $desired['scrubber_aware_master_selection'],
                 'Exclude channels confirmed dead by the scrubber from primary selection.',
             ),
-            ...$this->channelRows($desired['playlist_ids'], $desired['merge_key']),
+            ...$this->channelRows($desired['playlist_ids']),
         ];
     }
 
@@ -245,7 +238,7 @@ class AutoMergeSetupService
             ]);
         }
 
-        $job = SyncListener::getMergeJob($playlist);
+        $job = SyncListener::getMergeJob($playlist, 'live');
         if (! $job instanceof MergeChannels) {
             throw new \RuntimeException('m3u-editor did not build a native MergeChannels job for this playlist.');
         }
@@ -292,6 +285,7 @@ class AutoMergeSetupService
      */
     private function targetNativeConfig(array $currentConfig, array $desired): array
     {
+        // The host's merge_key belongs to VOD. Preserve it, including its absence.
         return [
             ...$currentConfig,
             'preferred_playlist_id' => $desired['preferred_playlist_id'],
@@ -299,7 +293,6 @@ class AutoMergeSetupService
                 fn (int $id): array => ['playlist_failover_id' => $id],
                 $desired['failover_playlist_ids'],
             ),
-            'merge_key' => $desired['merge_key'],
             'new_channels_only' => $desired['new_channels_only'],
             'force_complete_remerge' => $desired['force_complete_remerge'],
             'check_resolution' => $desired['check_resolution'],
@@ -338,9 +331,7 @@ class AutoMergeSetupService
     private function failoverSnapshot(Playlist $playlist): array
     {
         $playlistIds = $this->configuredPlaylistIds($playlist);
-        $channels = Channel::query()
-            ->where('user_id', $playlist->user_id)
-            ->whereIn('playlist_id', $playlistIds);
+        $channels = $this->liveChannels($playlistIds)->where('user_id', $playlist->user_id);
 
         $failoverRows = DB::table('channel_failovers')
             ->where('user_id', $playlist->user_id)
@@ -389,9 +380,20 @@ class AutoMergeSetupService
 
     /**
      * @param  array<int, int>  $playlistIds
+     * @return Builder<Channel>
+     */
+    private function liveChannels(array $playlistIds): Builder
+    {
+        return Channel::query()
+            ->whereIn('playlist_id', $playlistIds)
+            ->where(fn ($query) => $query->where('is_vod', false)->orWhereNull('is_vod'));
+    }
+
+    /**
+     * @param  array<int, int>  $playlistIds
      * @return array<int, array<string, mixed>>
      */
-    private function channelRows(array $playlistIds, string $mergeKey): array
+    private function channelRows(array $playlistIds): array
     {
         if (! Schema::hasColumn('channels', 'can_merge')) {
             return [
@@ -403,17 +405,7 @@ class AutoMergeSetupService
             ];
         }
 
-        $query = Channel::query()
-            ->whereIn('playlist_id', $playlistIds);
-
-        if ($mergeKey === 'tmdb_id') {
-            $query->where('is_vod', true);
-        } else {
-            $query->where(function ($query): void {
-                $query->where('is_vod', false)
-                    ->orWhereNull('is_vod');
-            });
-        }
+        $query = $this->liveChannels($playlistIds);
 
         $nonMergeable = (clone $query)
             ->where('can_merge', false)
@@ -421,12 +413,13 @@ class AutoMergeSetupService
 
         $channels = (clone $query)
             ->where('can_merge', true)
-            ->select($mergeKey === 'tmdb_id' ? ['id', 'tmdb_id'] : ['id', 'stream_id', 'stream_id_custom'])
+            ->select(['id', 'stream_id', 'stream_id_custom'])
             ->lazyById(500);
 
         $keys = [];
         foreach ($channels as $channel) {
-            $key = $this->mergeKey($channel, $mergeKey);
+            // Mirror MergeChannels::getChannelMergeKey for live streams.
+            $key = strtolower(trim((string) ($channel->stream_id_custom ?: $channel->stream_id)));
             if ($key === '') {
                 continue;
             }
@@ -456,7 +449,7 @@ class AutoMergeSetupService
                     : 'No duplicate merge keys were found in the configured playlist set.',
                 [
                     'playlist_ids' => $playlistIds,
-                    'merge_key' => $mergeKey,
+                    'merge_key' => 'stream_id',
                     'duplicate_key_groups' => count($candidateGroups),
                     'duplicate_channel_count' => array_sum($candidateGroups),
                 ],
@@ -508,14 +501,5 @@ class AutoMergeSetupService
         }
 
         return $ids;
-    }
-
-    private function mergeKey(Channel $channel, string $mergeKey): string
-    {
-        if ($mergeKey === 'tmdb_id') {
-            return trim((string) ($channel->tmdb_id ?? ''));
-        }
-
-        return trim((string) (($channel->stream_id_custom ?: $channel->stream_id) ?? ''));
     }
 }

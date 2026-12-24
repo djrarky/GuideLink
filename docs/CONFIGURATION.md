@@ -776,7 +776,6 @@ these native tables and columns when troubleshooting host compatibility.
 | Hide backup entries | `true` | Keep backup streams available for failover while disabling their separate playlist entries. Applies during GuideLink sync recovery and native backup processing. |
 | Only process newly imported channels | `false` | Limit backup processing to channels marked as new by m3u-editor. Leave off to include existing eligible channels too. |
 | Reconsider existing backup assignments | `true` | Allow existing backup streams to be reconsidered during the next merge. The new-channels-only restriction still applies when enabled. |
-| Match backup streams by | Stream ID | Choose the identifier m3u-editor uses to group matching streams. Stream ID is the normal choice for GuideLink live channels; TMDB ID requires matching TMDB metadata. |
 | Prefer higher resolution | `true` | Prefer higher-resolution streams when choosing the primary stream. Run Sync also enables native live-stream metadata probing after provider imports. Turning this preference off leaves the probing setting unchanged. GuideLink sync uses saved statistics; separate native merge jobs may probe when needed. |
 | Prefer catch-up support | `true` | Prefer eligible streams with catch-up support before applying resolution and playlist preferences. |
 | Refresh measurements older than (days) | `0` | Zero disables the additional job. Set 1–365 days to queue up to 30 confirmed streams per successful sync, including hidden backups. |
@@ -790,11 +789,16 @@ these native tables and columns when troubleshooting host compatibility.
 | Stream-check method | HTTP response check | Use an HTTP response check for a quick availability check, or FFprobe to inspect the media stream. |
 | Stream-check timeout (seconds) | `10` | Maximum time allowed for each stream check. Longer timeouts give slow streams more time to respond and can make a scan take longer. |
 
+Live channels use the custom stream ID when set, otherwise the provider
+stream ID. GuideLink ignores the former **Match backup streams by** setting
+in existing profiles. Configure VOD matching in m3u-editor. GuideLink leaves
+the VOD merge key and the VOD and series merge switches unchanged.
+
 With the default preferences, catch-up takes precedence over resolution.
 When eligible streams tie on the configured priorities, GuideLink keeps the
 current primary. A failed check or a higher-ranked alternative can change it.
 
-For one playlist with hidden backups and guide ID merging, Run Sync also
+For one playlist with hidden backups, Run Sync also
 records this order in the native sort field. For example, a primary and backup
 both retain channel 401, with sort values 401 and 401.0001. Preview may show
 many sort-only changes the first time. Native imports and stream-check rebuilds

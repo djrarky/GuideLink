@@ -16,7 +16,7 @@ final class PrimaryOrder
      */
     public static function positions(array $matches, array $config): array
     {
-        if (! $config['deactivate_failover'] || $config['merge_key'] !== 'stream_id' || count($config['playlist_ids']) !== 1) {
+        if (! $config['deactivate_failover'] || count($config['playlist_ids']) !== 1) {
             return [];
         }
 

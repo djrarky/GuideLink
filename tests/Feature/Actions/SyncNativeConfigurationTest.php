@@ -86,8 +86,9 @@ class SyncNativeConfigurationTest extends PluginFeatureTestCase
             'probe_use_batching' => true,
             'auto_probe_vod_streams' => true,
         ];
+        $vod = ['merge_vod' => true, 'merge_series' => true, 'merge_key' => 'tmdb_id'];
         $playlist->forceFill([
-            'auto_merge_config' => ['custom_option' => 'preserved'],
+            'auto_merge_config' => [...$vod, 'custom_option' => 'preserved'],
             'auto_probe_streams' => false,
             ...$probeOptions,
         ])->saveQuietly();
@@ -99,6 +100,7 @@ class SyncNativeConfigurationTest extends PluginFeatureTestCase
         $this->assertTrue($result->success, $result->summary);
         $this->assertTrue($playlist->refresh()->auto_merge_channels_enabled);
         $this->assertSame('preserved', $playlist->auto_merge_config['custom_option']);
+        $this->assertEquals($vod, array_intersect_key($playlist->auto_merge_config, $vod));
         $this->assertSame([['playlist_failover_id' => (int) $backup->id]], $playlist->auto_merge_config['failover_playlists']);
         $this->assertTrue($playlist->auto_merge_config['scrubber_aware_master_selection']);
         $this->assertTrue($playlist->auto_merge_config['check_resolution']);

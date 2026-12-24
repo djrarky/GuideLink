@@ -59,7 +59,7 @@ class MatchedChannelRecoveryService
                     ChannelAttributes::assertDecisionUnchanged($channel, $match['_decision_state'], $writes[$channel->id] ?? []);
                     $before[$channel->id] = ['enabled' => (bool) $channel->enabled, 'can_merge' => (bool) $channel->can_merge];
                 }
-                $native = SyncListener::getMergeJob($playlist->fresh());
+                $native = SyncListener::getMergeJob($playlist->fresh(), 'live');
                 if (! $native) {
                     throw new \RuntimeException('Native auto-merge is unavailable; matched channels could not be recovered.');
                 }

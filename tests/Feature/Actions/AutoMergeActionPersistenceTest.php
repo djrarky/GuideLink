@@ -31,7 +31,6 @@ class AutoMergeActionPersistenceTest extends PluginFeatureTestCase
             'auto_merge_deactivate_failover' => true,
             'auto_merge_new_channels_only' => false,
             'auto_merge_force_complete_remerge' => true,
-            'auto_merge_merge_key' => 'stream_id',
             'auto_merge_exclude_disabled_groups' => true,
         ], $context);
 
@@ -40,6 +39,7 @@ class AutoMergeActionPersistenceTest extends PluginFeatureTestCase
         $playlist->refresh();
         $this->assertTrue($playlist->auto_merge_channels_enabled);
         $this->assertTrue($playlist->auto_merge_deactivate_failover);
+        $this->assertArrayNotHasKey('merge_key', $playlist->auto_merge_config);
         $this->assertSame((int) $playlist->id, $playlist->auto_merge_config['preferred_playlist_id']);
         $this->assertSame([
             ['playlist_failover_id' => (int) $failoverPlaylist->id],
@@ -58,6 +58,27 @@ class AutoMergeActionPersistenceTest extends PluginFeatureTestCase
             'decision' => 'applied',
             'title' => 'Native auto-merge setup',
         ]);
+    }
+
+    public function test_native_vod_options_alone_never_require_a_setup_write(): void
+    {
+        [$context, $playlist] = $this->context();
+        $service = new AutoMergeSetupService;
+        $desired = $service->desiredConfig($playlist, ['auto_merge_merge_key' => 'tmdb_id'], $context);
+        $this->assertArrayNotHasKey('merge_key', $desired);
+        $service->apply($playlist, $desired, false);
+        $live = $playlist->auto_merge_config;
+
+        foreach ([[], ['merge_vod' => false], ['merge_vod' => true, 'merge_key' => 'tmdb_id'], ['merge_key' => 'stream_id']] as $vod) {
+            $playlist->forceFill(['auto_merge_config' => [...$live, ...$vod]])->saveQuietly();
+            $before = $playlist->refresh()->auto_merge_config;
+            foreach ([true, false] as $dryRun) {
+                $row = $service->apply($playlist, $desired, $dryRun);
+                $this->assertSame('ok', $row['status']);
+                $this->assertSame([], $row['details']['changed_fields']);
+                $this->assertSame($before, $playlist->refresh()->auto_merge_config);
+            }
+        }
     }
 
     public function test_auto_merge_audit_reports_conditional_probing_without_changing_the_playlist(): void
@@ -93,7 +114,8 @@ class AutoMergeActionPersistenceTest extends PluginFeatureTestCase
                 'preferred_playlist_id' => (int) $playlist->id,
                 'scrubber_aware_master_selection' => true,
                 'failover_playlists' => [['playlist_failover_id' => (int) $failoverPlaylist->id]],
-                'merge_key' => 'stream_id',
+                'merge_vod' => true,
+                'merge_key' => 'tmdb_id',
                 'new_channels_only' => false,
                 'force_complete_remerge' => true,
                 'check_resolution' => false,
@@ -128,12 +150,20 @@ class AutoMergeActionPersistenceTest extends PluginFeatureTestCase
             'channel_failover_id' => $newMaster->id,
         ]);
 
+        $vod = Channel::factory()->count(2)->createQuietly([
+            'user_id' => $context->user->id, 'playlist_id' => $playlist->id,
+            'group_id' => null, 'enabled' => true, 'is_vod' => true,
+            'stream_id' => 'guidelink.native.rebuild', 'tmdb_id' => 100,
+        ]);
         $result = (new RebuildFailoversAction)->handle([
             'playlist_id' => $playlist->id,
         ], $context);
 
         $this->assertTrue($result->success);
         $this->assertTrue($newMaster->refresh()->enabled);
+        $this->assertSame('tmdb_id', $playlist->refresh()->auto_merge_config['merge_key']);
+        $this->assertSame(2, $vod->fresh()->where('enabled', true)->count());
+        $this->assertDatabaseCount('channel_failovers', 1);
         $this->assertFalse($oldMaster->refresh()->enabled);
         $this->assertDatabaseMissing('channel_failovers', [
             'channel_id' => $oldMaster->id,
@@ -160,7 +190,7 @@ class AutoMergeActionPersistenceTest extends PluginFeatureTestCase
         }
     }
 
-    public function test_merge_key_audit_counts_duplicates_across_batches_with_existing_key_semantics(): void
+    public function test_audit_counts_only_live_stream_ids_across_batches_even_with_vod_matching_enabled(): void
     {
         [$context, $playlist] = $this->context();
         $channels = Channel::factory()->count(502)->make([
@@ -168,37 +198,37 @@ class AutoMergeActionPersistenceTest extends PluginFeatureTestCase
             'is_vod' => false, 'can_merge' => true,
         ])->map(function (Channel $channel, int $i): array {
             return [...$channel->getAttributes(), 'stream_id' => 'key.'.$i,
-                'stream_id_custom' => null, 'tmdb_id' => $i + 1];
+                'stream_id_custom' => null];
         })->all();
-        $channels[500]['stream_id_custom'] = ' key.0 ';
-        $channels[500]['tmdb_id'] = 1;
+        $channels[500]['stream_id_custom'] = ' KEY.0 ';
         $channels[501]['stream_id'] = 'key.1';
         $channels[501]['stream_id_custom'] = '0'; // Preserve the native falsey custom-ID fallback.
-        $channels[501]['tmdb_id'] = 2;
         foreach (array_chunk($channels, 100) as $batch) {
             DB::table('channels')->insert($batch);
         }
+        $playlist->forceFill(['auto_merge_config' => ['merge_vod' => true, 'merge_key' => 'tmdb_id']])->saveQuietly();
+        Channel::factory()->count(2)->createQuietly([
+            'user_id' => $context->user->id, 'playlist_id' => $playlist->id, 'group_id' => null,
+            'is_vod' => true, 'can_merge' => true, 'stream_id' => 'key.1', 'tmdb_id' => 100,
+        ]);
         $service = new AutoMergeSetupService;
-        $desired = $service->desiredConfig($playlist, [], $context);
-        foreach (['stream_id', 'tmdb_id'] as $mergeKey) {
-            if ($mergeKey === 'tmdb_id') {
-                DB::table('channels')->where('playlist_id', $playlist->id)->update(['is_vod' => true]);
-            }
-            DB::enableQueryLog();
+        $desired = $service->desiredConfig($playlist, ['auto_merge_merge_key' => 'tmdb_id'], $context);
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        try {
+            $rows = $service->auditRows($playlist, $desired);
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
             DB::flushQueryLog();
-            try {
-                $rows = $service->auditRows($playlist, [...$desired, 'merge_key' => $mergeKey]);
-                $queries = DB::getQueryLog();
-            } finally {
-                DB::disableQueryLog();
-                DB::flushQueryLog();
-            }
-            $duplicates = collect($rows)->firstWhere('title', 'Duplicate merge keys');
-            $this->assertSame(2, $duplicates['details']['duplicate_key_groups']);
-            $this->assertSame(4, $duplicates['details']['duplicate_channel_count']);
-            $batches = array_filter($queries, fn (array $query): bool => str_contains($query['query'], 'limit 500'));
-            $this->assertCount(2, $batches);
         }
+        $this->assertNull(collect($rows)->firstWhere('title', 'Merge key'));
+        $duplicates = collect($rows)->firstWhere('title', 'Duplicate merge keys');
+        $this->assertSame('stream_id', $duplicates['details']['merge_key']);
+        $this->assertSame(2, $duplicates['details']['duplicate_key_groups']);
+        $this->assertSame(4, $duplicates['details']['duplicate_channel_count']);
+        $batches = array_filter($queries, fn (array $query): bool => str_contains($query['query'], 'limit 500'));
+        $this->assertCount(2, $batches);
     }
 
     public function test_empty_playlist_rebuild_preview_reports_zero_counts(): void

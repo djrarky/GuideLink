@@ -14,6 +14,7 @@ use AppLocalPlugins\GuideLink\Support\CountryRulesRepository;
 use AppLocalPlugins\GuideLink\Support\DynamicOptionProviders;
 use AppLocalPlugins\GuideLink\Support\PluginContractValidator;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
+use AppLocalPlugins\GuideLink\Support\ProfileSettings;
 use AppLocalPlugins\GuideLink\Support\RegistryContractValidator;
 use AppLocalPlugins\GuideLink\Tests\Feature\PluginFeatureTestCase;
 use Illuminate\Support\Facades\File;
@@ -32,6 +33,12 @@ class ManifestRegistryTest extends PluginFeatureTestCase
         $this->assertTrue($validation->valid, implode(PHP_EOL, $validation->errors));
         $this->assertSame('guidelink', $validation->pluginId);
         $this->assertSame(GuideLinkPlugin::class, $validation->manifestData['class']);
+    }
+
+    public function test_live_merge_key_is_neither_configurable_nor_loaded_from_legacy_profiles(): void
+    {
+        $this->assertStringNotContainsString('auto_merge_merge_key', json_encode($this->manifest(), JSON_THROW_ON_ERROR));
+        $this->assertSame(ProfileSettings::fromPayload([]), ProfileSettings::fromPayload(['auto_merge_merge_key' => 'tmdb_id']));
     }
 
     public function test_playlist_assignments_clear_prefilled_rows_instead_of_deleting_them(): void

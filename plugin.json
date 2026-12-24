@@ -1,7 +1,7 @@
 {
   "id": "guidelink",
   "name": "GuideLink",
-  "version": "0.1.26",
+  "version": "0.1.27",
   "api_version": "1.0.0",
   "description": "Keeps canonical IPTV channels aligned, reports availability, and guards scrubber/failover continuity.",
   "entrypoint": "Plugin.php",
@@ -1122,17 +1122,6 @@
                     "type": "boolean",
                     "default": true,
                     "helper_text": "Allow existing backup streams to be reconsidered during the next merge. The new-channels-only restriction still applies when enabled."
-                  },
-                  {
-                    "id": "settings.auto_merge_merge_key",
-                    "label": "Match backup streams by",
-                    "type": "select",
-                    "options": {
-                      "stream_id": "Stream ID",
-                      "tmdb_id": "TMDB ID"
-                    },
-                    "default": "stream_id",
-                    "helper_text": "Choose the identifier m3u-editor uses to group matching streams. Stream ID is the normal choice for GuideLink live channels; TMDB ID requires matching TMDB metadata."
                   }
                 ]
               },
@@ -1911,16 +1900,6 @@
           "default": true
         },
         {
-          "id": "auto_merge_merge_key",
-          "label": "Merge Key",
-          "type": "select",
-          "options": {
-            "stream_id": "Stream ID",
-            "tmdb_id": "TMDB ID"
-          },
-          "default": "stream_id"
-        },
-        {
           "id": "auto_merge_check_resolution",
           "label": "Prioritize By Resolution",
           "type": "boolean",
@@ -2007,16 +1986,6 @@
           "label": "Force Complete Re-Merge",
           "type": "boolean",
           "default": true
-        },
-        {
-          "id": "auto_merge_merge_key",
-          "label": "Merge Key",
-          "type": "select",
-          "options": {
-            "stream_id": "Stream ID",
-            "tmdb_id": "TMDB ID"
-          },
-          "default": "stream_id"
         },
         {
           "id": "auto_merge_check_resolution",

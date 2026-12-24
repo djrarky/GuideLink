@@ -72,18 +72,12 @@ final class ProfileSettings
      */
     public static function nativeOptions(array $payload): array
     {
-        $mergeKey = self::stringDefault($payload, 'auto_merge_merge_key');
-        if (! in_array($mergeKey, ['stream_id', 'tmdb_id'], true)) {
-            $mergeKey = ProfileDefaults::string('auto_merge_merge_key');
-        }
-
         $checkMethod = self::stringDefault($payload, 'scrubber_check_method');
         if (! in_array($checkMethod, ['http', 'ffprobe'], true)) {
             $checkMethod = ProfileDefaults::string('scrubber_check_method');
         }
 
         return [
-            'auto_merge_merge_key' => $mergeKey,
             'scrubber_check_method' => $checkMethod,
             'scrubber_probe_timeout' => max(3, min(30, Options::number($payload, [], 'scrubber_probe_timeout', ProfileDefaults::int('scrubber_probe_timeout')))),
             ...self::boolSettings($payload, self::NATIVE_BOOL_KEYS),

@@ -236,6 +236,11 @@ network probes while holding locks. Review this adapter when host protected
 merge methods change. The separate native rebuild action keeps normal host
 behaviour.
 
+GuideLink requests live merge jobs from `SyncListener`. The host always uses
+stream IDs for live channels. Its `auto_merge_config.merge_key` selects the
+VOD matching method and can be absent. Keep that field out of the profile,
+setup checks and managed writes, even for older profiles that supplied it.
+
 `PrimaryOrder` limits the decimal sort hint to confirmed peers sharing one
 guide ID and number in a single playlist with hidden backups. Planning uses
 the visible stream, and recovery updates both hints if the native selector
