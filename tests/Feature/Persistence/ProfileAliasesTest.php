@@ -44,7 +44,7 @@ class ProfileAliasesTest extends PluginFeatureTestCase
         $this->channel($context, $source, 'BBC One', 101);
         $targets = [];
         foreach (range(1, 2) as $i) {
-            $playlist = Playlist::factory()->for($context->user)->createQuietly();
+            $playlist = Playlist::factory()->for($context->user)->createQuietly(['status' => 'completed']);
             $targets[] = $this->channel($context, $playlist, 'THE BEEB ONE', null);
             $this->assignProfile($context, $playlist, [
                 'guide_epg_id' => $guide, 'source_playlist_id' => $source->id, 'alias_set_ids' => [$set],
@@ -75,7 +75,7 @@ class ProfileAliasesTest extends PluginFeatureTestCase
             $guide = $this->guideEpgId($context);
             $set = $this->aliasSet($context, $guide);
             $this->channel($context, $source, 'BBC One', 101);
-            $playlist = Playlist::factory()->for($context->user)->createQuietly();
+            $playlist = Playlist::factory()->for($context->user)->createQuietly(['status' => 'completed']);
             $channel = $this->channel($context, $playlist, 'THE BEEB ONE', null);
             if ($case === 'missing_set') {
                 DB::table(ProfileAliasResolver::SETS)->where('id', $set)->delete();
@@ -130,7 +130,7 @@ class ProfileAliasesTest extends PluginFeatureTestCase
             'extension_plugin_id' => $context->plugin->id, 'alias_set_ids' => json_encode([$set]),
             'target_stream_id' => 'removed.service', 'aliases' => json_encode(['Retired Service']), 'enabled' => true,
         ]);
-        $playlist = Playlist::factory()->for($context->user)->createQuietly();
+        $playlist = Playlist::factory()->for($context->user)->createQuietly(['status' => 'completed']);
         $channel = $this->channel($context, $playlist, 'THE BEEB ONE', null);
         $this->assignProfile($context, $playlist, ['guide_epg_id' => $guide, 'source_playlist_id' => $source->id, 'alias_set_ids' => [$set]]);
         $result = $this->runGuideLinkAction('apply_sync_playlist', ['playlist_id' => $playlist->id], $context);
@@ -164,7 +164,7 @@ class ProfileAliasesTest extends PluginFeatureTestCase
             'display_name' => '101', 'name' => 'BBC One HD',
         ]);
         $this->channel($context, $source, 'BBC One', 101);
-        $playlist = Playlist::factory()->for($context->user)->createQuietly();
+        $playlist = Playlist::factory()->for($context->user)->createQuietly(['status' => 'completed']);
         $this->channel($context, $playlist, 'THE BEEB ONE', null);
         $this->assignProfile($context, $playlist, ['guide_epg_id' => $guide->id, 'source_playlist_id' => $source->id, 'alias_set_ids' => [$set]]);
         $result = $this->runGuideLinkAction('sync_playlist', ['playlist_id' => $playlist->id], $context);

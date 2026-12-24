@@ -4,13 +4,16 @@ namespace AppLocalPlugins\GuideLink\Actions;
 
 use App\Plugins\Support\PluginActionResult;
 use App\Plugins\Support\PluginExecutionContext;
+use AppLocalPlugins\GuideLink\Services\ChannelPolicyWriter;
 use AppLocalPlugins\GuideLink\Services\FailoverHistory;
+use AppLocalPlugins\GuideLink\Services\PlaylistSyncGuard;
 use AppLocalPlugins\GuideLink\Support\Options;
 use AppLocalPlugins\GuideLink\Support\PrimaryOrder;
 use AppLocalPlugins\GuideLink\Support\ProfileDefaults;
 use AppLocalPlugins\GuideLink\Support\ProfileSettings;
 use AppLocalPlugins\GuideLink\Support\RunCancelled;
 use AppLocalPlugins\GuideLink\Support\RunProgress;
+use AppLocalPlugins\GuideLink\Support\SyncDeferred;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -32,7 +35,13 @@ class SyncPlaylistAction extends GuideLinkAction
             $context,
             'sync',
             $context->dryRun ? 'Sync playlist preview' : 'Sync playlist apply',
-            fn (array $runPayload): PluginActionResult => $this->handleSingle($runPayload, $context),
+            function (array $runPayload) use ($context): PluginActionResult {
+                try {
+                    return $this->handleSingle($runPayload, $context);
+                } catch (SyncDeferred $deferred) {
+                    return PlaylistSyncGuard::defer((int) $runPayload['playlist_id'], $deferred->getMessage(), $runPayload, $context);
+                }
+            },
         );
     }
 
@@ -60,6 +69,9 @@ class SyncPlaylistAction extends GuideLinkAction
         // Resolve and validate inputs before planning any native changes.
         // A first run may populate source cache, including during preview.
         $playlist = $playlistResolver->target($payload, $context);
+        if (! $context->dryRun) {
+            PlaylistSyncGuard::assertIdle($playlist);
+        }
         $rules = $countryRules->resolve($payload, []);
         $guide = $guideMaps->resolve($payload, $context);
         $autoMerge = $this->services->autoMergeSetup();
@@ -152,6 +164,7 @@ class SyncPlaylistAction extends GuideLinkAction
         $nativeSettings = DB::transaction(function () use ($playlist, $autoMerge, $scrubber, $playlistSetup, $autoMergeConfig, $scrubberConfig, $playlistConfig, $context, $runResults): array {
             if (! $context->dryRun) {
                 $playlist = $playlist->newQuery()->where('user_id', $playlist->user_id)->whereKey($playlist->id)->lockForUpdate()->firstOrFail();
+                PlaylistSyncGuard::assertIdle($playlist);
             }
             RunProgress::checkCancellation($context);
             $rows = [
@@ -228,13 +241,14 @@ class SyncPlaylistAction extends GuideLinkAction
             // matched recovery and group cleanup each depend on the prior stage.
             if (! $writeResult['aborted'] && $writeResult['channels_failed'] === 0
                 && ! $context->cancellationRequested()) {
-                $quarantineResult = $quarantine->apply($playlist, $quarantinePlan, $context, $writePlan);
+                [$quarantineResult, $recoveryResult] = (new ChannelPolicyWriter($this->services))->apply(
+                    $playlist, $context, $matchRows, $quarantinePlan, $writePlan, $positions,
+                );
                 $writeResult['unmanaged_channels_disabled'] = $quarantineResult['disabled'];
                 $writeResult['channels_failed'] += $quarantineResult['failed'];
                 $writeResult['errors'] = [...$writeResult['errors'], ...$quarantineResult['errors']];
                 $writeResult['aborted'] = $quarantineResult['aborted'];
-                if (! $quarantineResult['aborted'] && $quarantineResult['failed'] === 0) {
-                    $recoveryResult = $this->services->matchedChannelRecovery()->apply($playlist, $matchRows, $writePlan, $context, $positions);
+                if ($recoveryResult !== null) {
                     $writeResult['channels_failed'] += $recoveryResult['failed'];
                     $writeResult['errors'] = [...$writeResult['errors'], ...$recoveryResult['errors']];
                     $writeResult['aborted'] = $recoveryResult['aborted'];

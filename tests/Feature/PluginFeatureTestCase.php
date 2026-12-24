@@ -40,7 +40,8 @@ abstract class PluginFeatureTestCase extends TestCase
     protected function context(bool $applyPluginSchema = false, bool $dryRun = true): array
     {
         $user = User::factory()->create();
-        $playlist = Playlist::factory()->for($user)->createQuietly();
+        // Host factories randomise status, including active imports.
+        $playlist = Playlist::factory()->for($user)->createQuietly(['status' => 'completed']);
         $plugin = new PluginRecord;
         $plugin->forceFill([
             'plugin_id' => 'guidelink-test',

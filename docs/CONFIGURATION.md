@@ -198,6 +198,11 @@ successful health check on record. When a local feed recovers, the next
 applied sync prefers it again. This switch happens during sync, so a held
 generic feed cannot take over during playback.
 
+During a regional switch, GuideLink locks the candidates and rechecks the
+health results used for matching. If a result changed, it rolls back
+quarantine, primary selection and backup edits together. An earlier metadata
+or group edit can remain. The next sync reads fresh health results.
+
 ## Scheduling
 
 Plugin-wide settings control schedules and native alerts. Playlist behavior lives in
@@ -208,7 +213,7 @@ Profiles.
 | Check channels on a schedule | `false` | Run availability reports for eligible playlist assignments at the channel-check schedule. |
 | Channel-check schedule | `0 * * * *` | Cron expression for availability reports. The default runs once per hour. |
 | Sync playlists on a schedule | `false` | Run GuideLink sync for eligible playlist assignments at the sync schedule. |
-| Playlist-sync schedule | `0 3 * * *` | Cron expression for GuideLink sync. The default runs daily at 03:00 in the scheduler's timezone. |
+| Playlist-sync schedule | `45 5 * * *` | Defaults to 05:45 daily in the scheduler's timezone. Existing saved schedules are preserved. |
 | Scheduled sync behavior | Preview changes | Choose Preview changes to record proposed edits, or Apply changes to update playlists. |
 | Refresh website lineups on a schedule | `false` | Refresh website lineups used by enabled profiles at the source-refresh schedule. Each profile may reuse a recent saved lineup instead of downloading again. |
 | Lineup-refresh schedule | `30 2 * * *` | Cron expression for source refreshes. The default runs daily at 02:30 in the scheduler's timezone. |
@@ -217,6 +222,14 @@ Notes:
 
 - m3u-editor evaluates scheduled plugins every minute with
   `plugins:run-scheduled`.
+- Pick a time after both the provider import and the channel scrubber finish.
+  **Run Sync** skips a busy playlist. Preview and Check Channels remain available.
+  Other eligible playlists in the batch can still run.
+- A scheduled apply blocked by native activity or a regional health change
+  queues at most one fresh attempt for that playlist after 30 minutes. If
+  the next regular sync is due sooner, GuideLink waits for it instead.
+  A retry expires at the next regular sync and checks the current schedule,
+  assignment and profile again. Manual runs never queue a retry.
 - The `playlist.synced` hook is separate from cron. It runs the availability
   report after playlist sync when the playlist has an enabled GuideLink
   assignment with **Include in automatic and batch checks** enabled. Turning that flag off suppresses

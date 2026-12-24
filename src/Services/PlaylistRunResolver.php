@@ -23,6 +23,13 @@ class PlaylistRunResolver
 
         if (Options::bool($payload, [], 'assigned_playlists', false)) {
             $runs = $this->profiles->assignedRuns($basePayload, $context, $purpose);
+            if ($purpose === 'sync' && isset($payload['deferred_playlist_id'])) {
+                // A queued follow-up must still be authorised by the current schedule and assignment.
+                if (! PlaylistSyncGuard::retryAllowed($payload, $context)) {
+                    return [];
+                }
+                $runs = array_values(array_filter($runs, fn (array $run): bool => (int) $run['playlist']->id === (int) $payload['deferred_playlist_id']));
+            }
 
             return array_map(
                 fn (array $run): array => $this->withRunMetadata($run['playlist'], $run['payload']),

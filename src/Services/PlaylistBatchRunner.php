@@ -105,6 +105,9 @@ class PlaylistBatchRunner
 
         $summary = $this->summary($rows, $total);
         $message = "{$label} completed for {$summary['completed']} of {$total} playlist(s)";
+        if (isset($summary['skipped'])) {
+            $message .= ", {$summary['skipped']} skipped";
+        }
         $data = [
             'batch' => $summary,
             'playlist_runs' => $rows,
@@ -120,18 +123,19 @@ class PlaylistBatchRunner
 
     /**
      * @param  array<int, array<string, mixed>>  $rows
-     * @return array{total: int, completed: int, failed: int, cancelled: int}
+     * @return array{total: int, completed: int, failed: int, cancelled: int, skipped?: int}
      */
     private function summary(array $rows, int $total): array
     {
         $statuses = array_count_values(array_map(
-            fn (array $row): string => (string) $row['status'],
+            fn (array $row): string => ($row['data']['skipped'] ?? false) ? 'skipped' : (string) $row['status'],
             $rows,
         ));
 
         return [
             'total' => $total,
             'completed' => $statuses['completed'] ?? 0,
+            ...(isset($statuses['skipped']) ? ['skipped' => $statuses['skipped']] : []),
             'failed' => $statuses['failed'] ?? 0,
             'cancelled' => $statuses['cancelled'] ?? 0,
         ];

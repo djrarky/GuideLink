@@ -1,7 +1,7 @@
 {
   "id": "guidelink",
   "name": "GuideLink",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "api_version": "1.0.0",
   "description": "Keeps canonical IPTV channels aligned, reports availability, and guards scrubber/failover continuity.",
   "entrypoint": "Plugin.php",
@@ -1621,8 +1621,8 @@
               "id": "sync_cron",
               "label": "Playlist-sync schedule",
               "type": "text",
-              "default": "0 3 * * *",
-              "helper_text": "Cron expression for GuideLink sync. The default runs daily at 03:00 in the scheduler's timezone."
+              "default": "45 5 * * *",
+              "helper_text": "Cron expression for GuideLink sync. The default runs daily at 05:45 in the scheduler's timezone. Schedule after playlist imports and scrubber runs."
             },
             {
               "id": "source_refresh_cron",

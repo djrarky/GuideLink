@@ -42,6 +42,9 @@ class NativeAlertService
 
             if (isset($result->data['playlist_runs'])) {
                 foreach ($result->data['playlist_runs'] as $row) {
+                    if ($row['data']['skipped'] ?? false) {
+                        continue;
+                    }
                     $id = (int) $row['playlist']['id'];
                     $this->operation($operation, 'playlist:'.$id, $label, new PluginActionResult(
                         $row['status'], $row['success'], $row['summary'], $row['data'],

@@ -43,7 +43,7 @@ use Illuminate\Database\Eloquent\Collection;
  *     source_name: string, source_category: string, source_stream_id: string,
  *     candidate_summary: string, review_reason: string,
  *     alias_sets: array<int, string>, exclusion_reason: ''|'alias_unverified'|'fingerprint_unverified'|'provider_conflict'|'awaiting_provider'|'region_unverified',
- *     merge_deferred?: bool, _native_originals: NativeMetadata, _decision_state: DecisionState
+ *     merge_deferred?: bool, _regional_health?: bool|null, _native_originals: NativeMetadata, _decision_state: DecisionState
  * }
  */
 class ChannelMatcher
@@ -125,6 +125,7 @@ class ChannelMatcher
                 'exclusion_reason' => $result['exclusion_reason'] ?? '',
                 '_native_originals' => ChannelAttributes::nativeMetadata($channel),
                 '_decision_state' => ChannelAttributes::decisionState($channel),
+                ...(! empty($source['regional_names']) ? ['_regional_health' => $channel->last_scrubber_live] : []),
             ];
         }
 

@@ -250,6 +250,10 @@ class PlaylistLayoutTest extends PluginFeatureTestCase
         $this->assertSame($sort, $channel->refresh()->sort);
         $this->assertSame(101, (int) $channel->channel);
         $this->assertSame($groupSort, Group::findOrFail($groupId)->sort_order);
+        // Bus::fake leaves the native post-import merge pending.
+        $waiting = $this->runGuideLinkAction('apply_sync_playlist', ['playlist_id' => $playlist->id], $context);
+        $this->assertTrue($waiting->data['skipped']);
+        $playlist->syncRuns()->where('status', 'running')->sole()->update(['status' => 'completed', 'finished_at' => now()]);
         $again = $this->runGuideLinkAction('apply_sync_playlist', ['playlist_id' => $playlist->id], $context);
         $this->assertTrue($again->success, $again->summary);
         $this->assertSame(0, $again->data['writes']['channels_written']);

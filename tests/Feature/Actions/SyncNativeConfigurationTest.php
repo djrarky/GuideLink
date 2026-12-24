@@ -4,6 +4,7 @@ namespace AppLocalPlugins\GuideLink\Tests\Feature\Actions;
 
 require_once dirname(__DIR__).'/PluginFeatureTestCase.php';
 
+use App\Jobs\ExecutePluginInvocation;
 use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Jobs\MergeChannels;
 use App\Jobs\ProbeChannelStreams;
@@ -12,6 +13,7 @@ use App\Models\Channel;
 use App\Models\ChannelScrubber;
 use App\Models\Group;
 use App\Models\Playlist;
+use App\Models\SyncRun;
 use App\Plugins\Support\PluginExecutionContext;
 use AppLocalPlugins\GuideLink\Actions\SyncPlaylistAction;
 use AppLocalPlugins\GuideLink\Plugin;
@@ -448,7 +450,7 @@ class SyncNativeConfigurationTest extends PluginFeatureTestCase
     public function test_scheduled_sync_configures_each_enabled_assignment_only(): void
     {
         [$context, $first] = $this->context(applyPluginSchema: true, dryRun: false);
-        $second = Playlist::factory()->for($context->user)->createQuietly();
+        $second = Playlist::factory()->for($context->user)->createQuietly(['status' => 'completed']);
         $disabled = Playlist::factory()->for($context->user)->createQuietly();
         foreach ([$first, $second, $disabled] as $playlist) {
             $this->configure($context, $playlist);
@@ -470,6 +472,80 @@ class SyncNativeConfigurationTest extends PluginFeatureTestCase
         $this->assertTrue($second->auto_probe_streams);
         $this->assertFalse((bool) $disabled->auto_probe_streams);
         $this->assertSame(2, ChannelScrubber::count());
+    }
+
+    public function test_busy_playlist_blocks_manual_writes_without_blocking_preview_or_queuing_retries(): void
+    {
+        [$context, $playlist] = $this->context(applyPluginSchema: true, dryRun: false);
+        $channel = $this->configure($context, $playlist);
+        $payload = ['playlist_id' => $playlist->id];
+        $before = $channel->getAttributes();
+        $playlist->forceFill(['status' => 'processing'])->saveQuietly();
+        $this->assertTrue($this->runGuideLinkAction('apply_sync_playlist', $payload, $context)->data['skipped']);
+        $playlist->forceFill(['status' => 'completed'])->saveQuietly();
+        $playlist->forceFill(['processing' => ['live_processing' => true]])->saveQuietly();
+        $result = $this->runGuideLinkAction('apply_sync_playlist', $payload, $context);
+        $this->assertTrue($result->data['skipped']);
+        $this->assertStringContainsString('import', $result->summary);
+        $playlist->forceFill(['processing' => ['live_processing' => false]])->saveQuietly();
+        $scrubber = ChannelScrubber::createQuietly([
+            'playlist_id' => $playlist->id, 'user_id' => $playlist->user_id, 'name' => 'Other checker',
+            'processing' => true, 'status' => 'processing',
+        ]);
+        $result = $this->runGuideLinkAction('apply_sync_playlist', $payload, $context);
+        $this->assertTrue($result->data['skipped']);
+        $this->assertStringContainsString('scrubber', $result->summary);
+        $this->assertSame($before, $channel->refresh()->getAttributes());
+        $this->assertDatabaseCount(RunResultRepository::TABLE, 0);
+        $preview = new PluginExecutionContext($context->plugin, $context->run, 'manual', true, null, $context->user, []);
+        $report = $this->runGuideLinkAction('sync_playlist', $payload, $preview);
+        $this->assertTrue($report->success, $report->summary);
+        $this->assertTrue($report->data['sync_preview']);
+        $this->assertSame($before, $channel->refresh()->getAttributes());
+        $this->assertTrue($scrubber->refresh()->processing);
+        Bus::assertNotDispatched(ExecutePluginInvocation::class);
+        Http::assertNothingSent();
+    }
+
+    public function test_scheduled_busy_assignment_gets_one_isolated_retry_and_rechecks_eligibility(): void
+    {
+        [$context, $busy] = $this->context(applyPluginSchema: true, dryRun: false);
+        $other = Playlist::factory()->for($context->user)->createQuietly(['status' => 'completed']);
+        $this->configure($context, $busy);
+        $this->configure($context, $other);
+        $run = SyncRun::factory()->for($busy)->create(['status' => 'running', 'finished_at' => null]);
+        $this->travelTo(CarbonImmutable::parse('2026-10-09 05:45:00'));
+        $settings = ['sync_schedule_enabled' => true, 'sync_cron' => '45 5 * * *', 'sync_schedule_mode' => 'apply'];
+        $scheduled = new PluginExecutionContext($context->plugin, $context->run, 'schedule', false, null, $context->user, $settings);
+        $action = (new Plugin)->scheduledActions(now(), $settings)[0];
+        $result = $this->runGuideLinkAction($action['name'], $action['payload'], $scheduled);
+        $this->assertTrue($result->success, $result->summary);
+        $this->assertSame(1, $result->data['batch']['completed']);
+        $this->assertSame(1, $result->data['batch']['skipped']);
+        $this->assertTrue($other->refresh()->auto_merge_channels_enabled);
+        $this->assertFalse((bool) $busy->refresh()->auto_merge_channels_enabled);
+        Bus::assertDispatched(ExecutePluginInvocation::class, 1);
+        $job = Bus::dispatched(ExecutePluginInvocation::class)->sole();
+        $this->assertSame($busy->id, $job->payload['deferred_playlist_id']);
+        $this->assertSame('06:15', $job->delay->format('H:i'));
+        $this->assertSame('schedule', $job->options['trigger']);
+        $this->travel(30)->minutes();
+        $retry = fn () => $this->runGuideLinkAction($job->name, $job->payload, $scheduled);
+        $this->assertTrue($retry()->data['skipped']);
+        Bus::assertDispatched(ExecutePluginInvocation::class, 1);
+        $run->update(['status' => 'completed', 'finished_at' => now()]);
+        $assignment = DB::table(ProfileRepository::ASSIGNMENTS_TABLE)->where('playlist_id', $busy->id);
+        $assignment->update(['enabled' => false]);
+        $this->assertTrue($retry()->data['skipped']);
+        $assignment->update(['enabled' => true]);
+        $disabled = new PluginExecutionContext($context->plugin, $context->run, 'schedule', false, null, $context->user,
+            [...$settings, 'sync_schedule_mode' => 'preview']);
+        $this->assertTrue($this->runGuideLinkAction($job->name, $job->payload, $disabled)->data['skipped']);
+        $this->assertTrue($this->runGuideLinkAction($job->name, [...$job->payload, 'deferred_expires' => now()->timestamp], $scheduled)->data['skipped']);
+        $this->assertFalse((bool) $busy->refresh()->auto_merge_channels_enabled);
+        $this->assertSame($busy->id, $retry()->data['playlist']['id']);
+        $this->assertTrue($busy->refresh()->auto_merge_channels_enabled);
+        Bus::assertDispatched(ExecutePluginInvocation::class, 1);
     }
 
     public function test_sync_requires_an_enabled_assignment_and_guide(): void

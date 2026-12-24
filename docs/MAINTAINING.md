@@ -39,7 +39,7 @@ action's `GuideLinkServices` factory throughout the batch.
 | Select and match | `ChannelRepository`, `ScopeFilter`, `ChannelMatcher` | Read live channels, record exclusions and produce matching decisions without editing channels. |
 | Plan changes | `WritePlanBuilder`, `GroupSyncService`, `ChannelQuarantineService` | Calculate metadata differences, managed groups, quarantine and eligible provider-group cleanup. |
 | Apply native settings | `PlaylistSetupService`, `AutoMergeSetupService`, `ScrubberSetupService` | Apply profile configuration and save its audit records. Sync does not start a scan. |
-| Apply channel policy | `GroupSyncService`, `ChannelWriter`, `ChannelQuarantineService` | Ensure destination groups exist, update metadata, then quarantine unconfirmed channels. |
+| Apply channel policy | `GroupSyncService`, `ChannelWriter`, `ChannelPolicyWriter` | Ensure destination groups exist, update metadata, then coordinate quarantine and recovery. |
 | Recover matches | `MatchedChannelRecoveryService`, `MatchedChannelMerge` | Restore merge eligibility, select primaries and rebuild native failovers for confirmed matches; then disable eligible provider groups. |
 | Hand off EPG mapping | `EpgMappingSetupService` | Configure the playlist-wide recurring native map and dispatch `MapPlaylistChannelsToEpg` after successful channel policy writes. Native jobs own channel selection, matching, association and completion. |
 | Observe service changes | `ServiceIdentityObserver`, `ServiceIdentityComparison` | Report service changes and advance the baseline only on successful apply, after rechecking run order under lock. |
@@ -54,6 +54,12 @@ the refresh/setup actions. A corrupt or undersized existing cache fails sync.
 
 Keep these ordering constraints visible when editing the action:
 
+- `PlaylistSyncGuard` checks the target before planning an apply, again
+  under the native settings lock and before channel policy writes. Import
+  flags alone miss the interval when the native merge is still running.
+  Scheduled retries use the host invocation queue and resolve current
+  assignments through `PlaylistRunResolver`. A skipped playlist must not
+  clear a previous failure alert.
 - Quarantine uses all matching and exclusion decisions, including channels with
   no metadata differences. A missing write-plan row does not mean preservation.
 - Creating a destination group requires rebuilding the channel write plan with
@@ -200,8 +206,9 @@ whole playlist or batch.
 | Native settings and their audit rows | One transaction in `SyncPlaylistAction`; playlist settings are saved together | Successful configuration remains if channel processing later fails. |
 | Managed group creation/restoration/update | One transaction per group in `GroupSyncService::applyRow` | Earlier group changes remain; a failed group stops subsequent channel writes. |
 | Channel metadata | One transaction per channel in `ChannelWriter` | Earlier successful rows remain; failed rows are counted and reported. |
-| Quarantine | One transaction per channel, including the ownership record and backup-link cleanup | Recorded merge policy, channel flags and removal of incoming/outgoing failover links commit or roll back together. Release restores merge eligibility without enabling the channel. |
-| Matched-channel recovery | One transaction for the selected playlist's confirmed matches and their native merge | Merge eligibility, primary flags and failover relationships roll back together on failure or cancellation. Earlier metadata/quarantine changes remain. |
+| Quarantine | Per-channel transactions covering ownership, flags and link cleanup | Without protected regional matches each successful row commits independently. |
+| Matched-channel recovery | One transaction for confirmed matches and their native merge | Merge eligibility, primary flags and failover relationships roll back together on failure or cancellation. |
+| Regional protection | `ChannelPolicyWriter` wraps quarantine and recovery for that playlist in a shared transaction when regional candidates are present | Candidate rows are locked in ID order. A change to the private `_regional_health` snapshot, a failure or a cancellation rolls back both stages. Earlier metadata and group edits remain. |
 | Provider-group disablement | One transaction per batch of up to 250 groups | Completed batches remain; changed or ineligible groups are reported as failures. |
 | Native EPG setup | One transaction under the playlist lock, followed by native job dispatch | Metadata remains committed if setup or dispatch fails. A subsequent sync queues native mapping again. Completion and association failures are tracked by the native EPG map. |
 | Service observations | One transaction for change reports and the playlist's baseline, with a playlist lock for apply only | A failed observation preserves the baseline and logs a warning. Preview only saves reports. An older run cannot overwrite a newer baseline. |

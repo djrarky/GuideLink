@@ -72,6 +72,9 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertSame($groupId, $channel->refresh()->group_id);
         $this->assertFalse($backup->refresh()->enabled);
 
+        // The fake bus cannot complete the native merge queued by import cleanup.
+        $this->assertTrue($this->sync($context, $playlist)->data['skipped']);
+        $playlist->syncRuns()->where('status', 'running')->sole()->update(['status' => 'completed', 'finished_at' => now()]);
         $again = $this->sync($context, $playlist);
         $this->assertSame(0, $again->data['writes']['channels_written']);
         $this->assertSame(0, $again->data['writes']['groups_created']);
@@ -847,7 +850,7 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertTrue((bool) $generic->refresh()->can_merge);
     }
 
-    public function test_channel_four_switches_between_local_and_generic_on_the_same_slot_independently_of_plus_one(): void
+    private function channelFourLineup(): array
     {
         [$context, $playlist] = $this->configured(['disable_other_groups' => true, 'auto_merge_prefer_catchup_as_primary' => true]);
         $settings = json_decode(DB::table(ProfileRepository::PROFILES_TABLE)->value('settings'), true);
@@ -872,6 +875,13 @@ class SyncStabilityTest extends PluginFeatureTestCase
             'name_custom' => $number === 104 ? 'Channel 4' : 'Channel 4 +1',
             'last_scrubber_live' => true, 'enabled' => $enabled, 'catchup' => '1',
         ]);
+
+        return [$context, $playlist, $feed];
+    }
+
+    public function test_channel_four_switches_between_local_and_generic_on_the_same_slot_independently_of_plus_one(): void
+    {
+        [$context, $playlist, $feed] = $this->channelFourLineup();
         $london = $feed(104, 'Channel 4 London', true);
         $generic = $feed(104, 'Channel 4 4K');
         $north = $feed(104, 'Channel 4 North');
@@ -916,6 +926,52 @@ class SyncStabilityTest extends PluginFeatureTestCase
         $this->assertSame([$north->id, $plusOne->id], $active());
         $this->assertSame('204.uk', $plusOne->refresh()->stream_id_custom);
         Http::assertNothingSent();
+    }
+
+    public static function healthChangeWindows(): array
+    {
+        return [
+            'after planning, before locking' => ['plugin_guidelink_results'],
+            'while quarantining the working primary' => ['plugin_guidelink_quarantines'],
+        ];
+    }
+
+    #[DataProvider('healthChangeWindows')]
+    public function test_a_late_regional_health_change_keeps_the_generic_primary_and_links(string $table): void
+    {
+        [$context, $playlist, $feed] = $this->channelFourLineup();
+        $generic = $feed(104, 'Channel 4', true);
+        $north = $feed(104, 'Channel 4 North');
+        $north->forceFill(['last_scrubber_live' => false])->saveQuietly();
+        $this->sync($context, $playlist);
+        $this->assertTrue($generic->refresh()->enabled);
+        $links = fn () => DB::table('channel_failovers')->where('channel_id', $generic->id)->orderBy('sort')->pluck('channel_failover_id')->all();
+        $this->assertSame([$north->id], $links());
+        $north->refresh()->forceFill(['last_scrubber_live' => true])->saveQuietly();
+        $changed = false;
+        DB::listen(function ($query) use (&$changed, $table, $north) {
+            if (! $changed && str_contains(strtolower($query->sql), 'insert into "'.$table.'"')) {
+                $changed = true;
+                DB::table('channels')->where('id', $north->id)->update(['last_scrubber_live' => false]);
+            }
+        });
+
+        $result = $this->sync($context, $playlist);
+        $this->assertTrue($changed);
+        $this->assertTrue($result->data['skipped']);
+        $this->assertStringContainsString('health changed', $result->summary);
+        $this->assertTrue($generic->refresh()->enabled);
+        $this->assertTrue((bool) $generic->can_merge);
+        $this->assertFalse($north->refresh()->enabled);
+        $this->assertSame([$north->id], $links());
+        $this->assertDatabaseMissing(ChannelQuarantineService::TABLE, ['channel_id' => $generic->id]);
+
+        // An update before the lock persists. The synthetic update *inside*
+        // the transaction rolls back with the hold. Exercise both next states.
+        $this->assertSame($table === 'plugin_guidelink_quarantines', $north->last_scrubber_live);
+        $this->sync($context, $playlist);
+        $this->assertSame($north->last_scrubber_live, $north->refresh()->enabled);
+        $this->assertSame(! $north->enabled, $generic->refresh()->enabled);
     }
 
     public function test_needs_review_channels_are_quarantined_without_changing_their_matching_decision(): void
