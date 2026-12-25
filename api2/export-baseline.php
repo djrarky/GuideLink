@@ -25,6 +25,21 @@ function decode(string $value): array
     return json_decode($value, true, 512, JSON_THROW_ON_ERROR);
 }
 
+// Confirm the original UUID-based binding before translating it to API 2.1.
+// A changed or missing provider feed must go to review, even at the same slot.
+function fingerprint(object $channel, string $expected): ?string
+{
+    $old = json_encode([$channel->uuid, $channel->source_id, $channel->stream_id], JSON_THROW_ON_ERROR);
+    if (! hash_equals($expected, hash('sha256', $old))) {
+        return null;
+    }
+
+    $identity = [(int) $channel->id, $channel->source_id, $channel->stream_id];
+    $flags = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS;
+
+    return hash('sha256', json_encode($identity, $flags));
+}
+
 function baseline(int $playlistId, int $epgId, int $region, string $path): array
 {
     $plugin = Plugin::where('plugin_id', 'guidelink')->firstOrFail();
@@ -64,10 +79,16 @@ function baseline(int $playlistId, int $epgId, int $region, string $path): array
     $history = [];
     $identities = DB::table('plugin_guidelink_service_identities')->where($owner)
         ->where('guide_epg_id', $epgId)->where('region', (string) $region)->orderBy('channel_number')->get();
+    $channels = DB::table('channels')->where('playlist_id', $playlistId)->where('is_vod', false)
+        ->get(['id', 'uuid', 'source_id', 'stream_id'])->keyBy('id');
     foreach ($identities as $row) {
         $confirmed = [];
         foreach (decode($row->confirmed_streams) as $id => $binding) {
-            $confirmed[$id] = array_intersect_key($binding, array_flip(['provider_key', 'provider_labels']));
+            $channel = $channels->get($id);
+            $confirmed[$id] = [
+                'fingerprint' => $channel ? fingerprint($channel, $binding['provider_key'] ?? '') : null,
+                'provider_labels' => $binding['provider_labels'] ?? null,
+            ];
         }
         $history[$row->channel_number] = [
             'stream_id' => $row->stream_id, 'sid' => (string) $row->service_id,
@@ -79,7 +100,7 @@ function baseline(int $playlistId, int $epgId, int $region, string $path): array
     }
 
     return [
-        'version' => 1, 'playlist_id' => $playlistId, 'epg_id' => $epgId, 'region' => $region,
+        'version' => 2, 'playlist_id' => $playlistId, 'epg_id' => $epgId, 'region' => $region,
         'source' => compact('metadata', 'entries'), 'history' => $history,
         'held' => DB::table('plugin_guidelink_quarantines')->where($owner)->orderBy('channel_id')->pluck('channel_id'),
     ];

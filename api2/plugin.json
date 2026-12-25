@@ -1,8 +1,8 @@
 {
   "id": "guidelink-preview",
   "name": "GuideLink Preview",
-  "version": "0.2.0-alpha.1",
-  "api_version": "2.0.0",
+  "version": "0.2.0-alpha.2",
+  "api_version": "2.1.0",
   "description": "Check existing Sky UK channel assignments and ordered backups against the last verified GuideLink baseline.",
   "entrypoint": "plugin.js",
   "capabilities": ["channel_processor"],

@@ -1,7 +1,7 @@
 # GuideLink
 
 > **Rust migration branch**
-> [GuideLink Preview for API 2](api2/README.md) is a separate, read-only build for an isolated 1.x editor. The root plugin and instructions below describe the PHP release.
+> [GuideLink Preview for API 2.1](api2/README.md) is a separate, read-only build for an isolated 1.x editor. The root plugin and instructions below describe the PHP release.
 
 GuideLink is an m3u-editor plugin that matches playlist channels to a guide EPG
 and keeps their names, numbers, and groups aligned with provider listings.

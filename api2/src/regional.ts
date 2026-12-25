@@ -27,7 +27,7 @@ export function regionalFeeds(slot: Listing, feeds: Feed[], fields: Record<strin
       return labels.length > 0 && labels.every(label => names.includes(label))
     }
     const exact = feeds.filter(feed => solely(feed, local))
-    if (exact.some(feed => feed.last_scrubber_live !== false)) return exact
+    if (exact.some(feed => feed.health.live !== false)) return exact
     return [...exact, ...feeds.filter(feed => solely(feed, generic))]
   }
   return feeds

@@ -4,7 +4,7 @@ import { regionalFeeds } from './regional.ts'
 import { SkySource } from './sky.ts'
 
 function pixels(feed: Feed) {
-  return (feed.video?.width ?? 0) * (feed.video?.height ?? 0)
+  return (feed.health.video?.width ?? 0) * (feed.health.video?.height ?? 0)
 }
 
 function catchup(feed: Feed) {
@@ -19,11 +19,11 @@ export function project(feeds: Feed[], preferences: Preferences) {
   const order = new Map(activeChain.map((id, i) => [id, i]))
   const position = (feed: Feed) => order.get(feed.id) ?? Infinity
   const ranked = feeds.slice().sort((a, b) =>
-    Number(a.last_scrubber_live === false) - Number(b.last_scrubber_live === false) ||
+    Number(a.health.live === false) - Number(b.health.live === false) ||
     (preferences.prefer_catchup_as_primary ? catchup(b) - catchup(a) : 0) ||
     (preferences.check_resolution ? pixels(b) - pixels(a) : 0) ||
     position(a) - position(b) || a.id - b.id)
-  if (!ranked.length || ranked[0]!.last_scrubber_live === false) return []
+  if (!ranked.length || ranked[0]!.health.live === false) return []
   return ranked.map(feed => feed.id)
 }
 

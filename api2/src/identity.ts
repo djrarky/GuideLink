@@ -19,7 +19,7 @@ export function verify(feed: Feed, slot: Service | undefined, prior: Identity | 
   if (prior.name !== slot.name || feed.title_custom !== slot.name || feed.name_custom !== slot.name)
     return 'name'
   const binding = prior.confirmed[feed.id]
-  if (!binding || !/^[a-f0-9]{64}$/.test(feed.provider_key) || binding.provider_key !== feed.provider_key)
+  if (!binding || !/^[a-f0-9]{64}$/.test(feed.fingerprint) || binding.fingerprint !== feed.fingerprint)
     return 'provider'
   if (binding.provider_labels !== labelDigest(feed)) return 'provider_labels'
   return null

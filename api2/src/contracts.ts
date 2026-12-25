@@ -18,7 +18,9 @@ export interface Feed {
   id: number
   channel: number | null
   stream_id_custom: string | null
-  provider_key: string
+  playlist_id: number
+  is_vod: false
+  fingerprint: string
   title: string | null
   name: string | null
   title_custom: string | null
@@ -26,8 +28,10 @@ export interface Feed {
   enabled: boolean
   can_merge: boolean | null
   catchup: string | null
-  last_scrubber_live: boolean | null
-  video: { width: number | null, height: number | null } | null
+  health: {
+    live: boolean | null
+    video: { width: number | null, height: number | null } | null
+  }
   failover_ids: number[]
 }
 
@@ -47,11 +51,11 @@ export interface Identity {
   stream_id: string
   name: string
   sid: string
-  confirmed: Record<number, { provider_key: string, provider_labels: string }>
+  confirmed: Record<number, { fingerprint: string | null, provider_labels: string | null }>
 }
 
 export interface Baseline extends Target {
-  version: 1
+  version: 2
   source: {
     metadata: {
       provider: string
@@ -68,27 +72,29 @@ export interface Baseline extends Target {
 export type Topology = Record<number, number[]>
 export type Groups = Map<number, Feed[]>
 
-interface Page<T> {
+interface Status {
   id: number
   status: string
   synced: string | null
-  channels: T[]
 }
 interface PageOptions { after_id: number, limit: number }
 
-// Intentionally narrower than API 2. No mutating, job, network or logging methods.
+// Intentionally narrower than API 2.1. No mutating, job, network or logging methods.
 export interface Context {
   dryRun: boolean
   files: { readJson(path: string): Baseline | null }
-  epg: {
-    channels(id: number, page: PageOptions): Page<GuideRow> & {
-      processing: boolean, xmltv_date: string | null
+  epgs: {
+    channels(id: number, page: PageOptions): Status & {
+      processing: boolean, xmltv_date: string | null, channels: GuideRow[]
     }
   }
   playlists: {
-    liveChannels(id: number, page: PageOptions): Page<Feed> & Preferences & {
-      syncing: boolean, scrubbing: boolean
-    }
+    get(id: number): (Status & {
+      syncing: boolean, scrubbing: boolean, auto_merge: Preferences
+    }) | null
+  }
+  channels: {
+    list(filter: PageOptions & { playlist_id: number, is_vod: false, with: ['health', 'failovers'] }): Feed[]
   }
   heartbeat(progress: number, message: string): void
   success(summary: string, data: unknown): unknown

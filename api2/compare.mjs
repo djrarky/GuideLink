@@ -7,7 +7,7 @@ import { runAction } from './dist/guidelink-preview/plugin.js'
 const [file, hostResult] = process.argv.slice(2)
 if (!file) throw new Error('Supply a private comparison snapshot')
 const { input, php } = JSON.parse(await readFile(file, 'utf8'))
-const { pack, inventory, guide } = input
+const { pack, inventory, guide, playlist } = input
 const { region, playlist_id, epg_id } = pack
 const page = data => (id, { after_id, limit }) => {
   if (data.id !== id) throw new Error('Unexpected read target')
@@ -17,8 +17,13 @@ const ctx = {
   dryRun: true,
   heartbeat() {},
   files: { readJson: path => path === ['sky', region, playlist_id, epg_id].join('-') + '.json' ? pack : null },
-  playlists: { liveChannels: page(inventory) },
-  epg: { channels: page(guide) },
+  playlists: { get: id => id === playlist.id ? playlist : null },
+  channels: { list: ({ playlist_id, is_vod, with: extras, ...options }) => {
+    if (is_vod !== false || !isDeepStrictEqual(extras, ['health', 'failovers']))
+      throw new Error('Expected live health and failover reads')
+    return page(inventory)(playlist_id, options).channels
+  } },
+  epgs: { channels: page(guide) },
   failure: message => { throw new Error(message) },
   success: (_, report) => report,
 }
@@ -40,6 +45,7 @@ function differences(expected) {
 // Include historical links owned by disabled feeds, separately from the
 // playable chains. Fail on a swapped link even if the aggregate count agrees.
 const chains = new Map()
+let secondary = 0
 for (const link of php.links) {
   const edges = chains.get(link.channel_id) ?? []
   edges.push(link)
@@ -47,6 +53,7 @@ for (const link of php.links) {
 }
 for (const feed of inventory.channels) {
   const edges = chains.get(feed.id) ?? []
+  if (!feed.enabled) secondary += edges.length
   const ordered = edges.sort((a, b) => a.sort - b.sort).map(link => link.channel_failover_id)
   if (!isDeepStrictEqual(feed.failover_ids, ordered))
     throw new Error('Stored failover order differs from the captured inventory')
@@ -57,7 +64,7 @@ if (chains.size) throw new Error('A stored failover owner is missing from the ca
 const reference = differences(php.ranked)
 const saved = differences(php.original)
 console.log(JSON.stringify({
-  version: php.version, captured: php.at, region, confirmed, primaries, failovers, stored_links,
+  version: php.version, captured: php.at, region, confirmed, primaries, failovers, stored_links, secondary,
   review, crossServiceLinks: cross_links.length, reference, saved,
 }, null, 2))
 
