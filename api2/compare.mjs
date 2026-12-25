@@ -2,6 +2,7 @@
 // Expected PHP results and the stored playlist stay outside the plugin.
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
+import { compareChains } from './verification/chains.mjs'
 import { runAction, decide, decisionDigest } from './dist/guidelink-preview/plugin.js'
 
 const [file, hostResult] = process.argv.slice(2)
@@ -30,18 +31,6 @@ const ctx = {
 }
 const result = runAction('preview', { region, playlist_id, epg_id }, ctx)
 const { projected, review, cross_links, confirmed, primaries, failovers, stored_links } = result
-
-function differences(expected) {
-  const numbers = new Set([...Object.keys(expected), ...Object.keys(projected)])
-  const primary = [], membership = [], order = []
-  for (const n of numbers) {
-    const a = expected[n] ?? [], b = projected[n] ?? []
-    if (a[0] !== b[0]) primary.push(n)
-    if (!isDeepStrictEqual(a.slice(1).sort(), b.slice(1).sort())) membership.push(n)
-    else if (!isDeepStrictEqual(a.slice(1), b.slice(1))) order.push(n)
-  }
-  return { primary, membership, order }
-}
 
 // Include historical links owned by disabled feeds, separately from the
 // playable chains. Fail on a swapped link even if the aggregate count agrees.
@@ -101,8 +90,8 @@ function checkDecisions() {
 }
 
 if (pack.version === 3) checkDecisions()
-const reference = differences(php.ranked)
-const saved = differences(php.original)
+const reference = compareChains(php.ranked, projected)
+const saved = compareChains(php.original, projected)
 console.log(JSON.stringify({
   version: php.version, captured: php.at, region, confirmed, primaries, failovers, stored_links, secondary,
   sync: result.sync, review, crossServiceLinks: cross_links.length, reference, saved,

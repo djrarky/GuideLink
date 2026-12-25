@@ -169,3 +169,43 @@ The comparator checks every decision and link, then compares the editor result
 and digest with the offline run. It separates changes from the saved playlist
 from differences against PHP. Review both before drawing conclusions about
 a changed lineup.
+
+## Verify a native merge on a copy
+
+Stage 3D checks whether the editor's own live merge preserves an already
+reviewed lineup. The verifier runs outside the plugin and needs no extra
+plugin permissions. Use an isolated, single-playlist rehearsal with other
+writers stopped. Start after the first sync has adopted eligible links.
+Take two identical copies at that point.
+
+For each copy, set `PGDATABASE` to its local test database and `PLAYLIST_ID`
+to the copied playlist ID. Use a different private directory per copy.
+Run the following commands from `api2/`, pausing at each comment.
+
+```sh
+umask 077
+snapshot() {
+    psql -XqAt -d "${PGDATABASE:?}" -v playlist_id="${PLAYLIST_ID:?}" -f verification/snapshot.sql > "${PRIVATE_DIR:?}/$1.json"
+}
+snapshot before
+# Run the editor's live auto-merge here. Wait until it finishes.
+snapshot native
+# Review the GuideLink preview, then apply the approved sync on the copy.
+snapshot synced
+node verify-merge.mjs "$PRIVATE_DIR/before.json" "$PRIVATE_DIR/native.json" "$PRIVATE_DIR/synced.json"
+```
+
+Use all eligible live channels in both runs. Turn **Force complete re-merge**
+off for the first copy and on for the second. Leave health, catch-up,
+resolution and VOD settings alone. Use the playlist's automatic merge path
+so the editor knows which links belong to this playlist.
+
+Both checkpoints are compared with the same starting state. A later repair
+cannot mask a native change. The command exits unsuccessfully on differences,
+invalid holds or cross-service links. It distinguishes primary, membership
+and ordering changes from replaced link IDs and changed owners, including
+links on inactive channels. It compares stored values. Check the run records
+or database audit separately to detect writes that leave values unchanged.
+
+Snapshots contain internal IDs and settings. Keep them outside Git. The
+read-only query omits stream URLs, credentials, titles and programme data.
