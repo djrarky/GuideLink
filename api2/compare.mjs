@@ -2,7 +2,7 @@
 // Expected PHP results and the stored playlist stay outside the plugin.
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { runAction } from './dist/guidelink-preview/plugin.js'
+import { runAction, decide, decisionDigest } from './dist/guidelink-preview/plugin.js'
 
 const [file, hostResult] = process.argv.slice(2)
 if (!file) throw new Error('Supply a private comparison snapshot')
@@ -24,6 +24,7 @@ const ctx = {
     return page(inventory)(playlist_id, options).channels
   } },
   epgs: { channels: page(guide) },
+  groups: { list: options => page({ id: playlist_id, channels: input.groups })(options.playlist_id, options).channels },
   failure: message => { throw new Error(message) },
   success: (_, report) => report,
 }
@@ -61,20 +62,66 @@ for (const feed of inventory.channels) {
 }
 if (chains.size) throw new Error('A stored failover owner is missing from the captured inventory')
 
+// Recompute each decision locally. The digest binds this full comparison
+// to the editor run without keeping a second inventory in plugin history.
+function checkDecisions() {
+  const { rows } = decide(pack, guide.channels, inventory.channels, input.groups)
+  const sync = result.sync
+  if (decisionDigest(rows) !== sync.digest || rows.length !== Object.keys(php.decisions).length)
+    throw new Error('Incomplete or inconsistent decision snapshot')
+  const details = new Map((php.hold_details ?? []).map(([id, ...state]) => [id, state]))
+  const mismatches = []
+  const links = new Map()
+  for (const { channel_id, channel_failover_id } of php.links) {
+    for (const id of [channel_id, channel_failover_id]) links.set(id, (links.get(id) ?? 0) + 1)
+  }
+  for (const [i, r] of rows.entries()) {
+    const feed = inventory.channels[i]
+    const expected = php.decisions[r.id]
+    const actual = [r.decision, r.number, r.name, r.on, r.reason, r.deferred, r.score, r.tier]
+    const recover = expected && ['auto_apply', 'fingerprint'].includes(expected[0]) && !expected[5]
+    const current = { enabled: !!feed.enabled, can_merge: !!feed.can_merge }
+    const desired = { enabled: r.action === 'release' && current.enabled, can_merge: r.desiredMerge }
+    const plan = r.action ? [r.action, r.reason || r.decision, current, desired,
+      r.action === 'quarantine' ? links.get(r.id) ?? 0 : 0] : undefined
+    if (!isDeepStrictEqual(expected, actual) || r.recover !== recover ||
+        r.action !== (php.holds[r.id] ?? '') || !isDeepStrictEqual(plan, details.get(r.id)) ||
+        (!r.action && r.desiredMerge !== feed.can_merge))
+      mismatches.push(r.id)
+  }
+  for (const key of ['totals', 'quarantine', 'recovery']) {
+    for (const [metric, count] of Object.entries(sync[key])) {
+      if (metric in php[key] && php[key][metric] !== count) throw new Error('PHP differs on ' + key + '.' + metric)
+    }
+  }
+  if (mismatches.length || details.size !== sync.quarantine.planned ||
+      Object.keys(php.holds).length !== details.size)
+    throw new Error('PHP matching, quarantine or recovery differs. First IDs ' + mismatches.slice(0, 10).join(', '))
+  console.log('Verified ' + rows.length + ' PHP decisions, quarantine actions and recovery eligibility.')
+}
+
+if (pack.version === 3) checkDecisions()
 const reference = differences(php.ranked)
 const saved = differences(php.original)
 console.log(JSON.stringify({
   version: php.version, captured: php.at, region, confirmed, primaries, failovers, stored_links, secondary,
-  review, crossServiceLinks: cross_links.length, reference, saved,
+  sync: result.sync, review, crossServiceLinks: cross_links.length, reference, saved,
 }, null, 2))
 
 if (hostResult) {
   const host = JSON.parse(await readFile(hostResult, 'utf8'))
-  if (host.success !== true || !isDeepStrictEqual(host.data, result))
+  const { native, ...report } = host.data ?? {}
+  if (host.success !== true || !isDeepStrictEqual(report, result))
     throw new Error('Rust host and offline reports differ')
+  if (native) {
+    if (native.planned !== primaries || native.blocked.length || native.differences.length)
+      throw new Error('Incomplete or different native live selections')
+    console.log('Native selections with proposed link record updates: ' + native.link_updates)
+    console.log('Verified all ' + native.planned + ' native live selections including failover order.')
+  }
   console.log('The Rust host and offline reports agree.')
 }
 if (Object.values(reference).some(numbers => numbers.length) || !primaries ||
     confirmed !== php.totals.matched || stored_links !== php.links.length ||
-    Object.keys(review).length || cross_links.some(link => link.active))
+    (!result.sync && Object.keys(review).length) || cross_links.some(link => link.active))
   process.exitCode = 1

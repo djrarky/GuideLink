@@ -1,16 +1,16 @@
 {
   "id": "guidelink-preview",
   "name": "GuideLink Preview",
-  "version": "0.2.0-alpha.2",
+  "version": "0.2.0-alpha.3",
   "api_version": "2.1.0",
-  "description": "Check existing Sky UK channel assignments and ordered backups against the last verified GuideLink baseline.",
+  "description": "Preview Sky UK matches, quarantine, recovery and ordered backups without changing the playlist.",
   "entrypoint": "plugin.js",
   "capabilities": ["channel_processor"],
   "permissions": ["db_read", "filesystem_read", "queue_jobs"],
   "actions": [
     {
       "id": "preview",
-      "label": "Preview existing assignments",
+      "label": "Preview sync",
       "dry_run": true,
       "fields": [
         { "id": "playlist_id", "type": "model_select", "model": "App\\Models\\Playlist", "label": "Playlist", "required": true },

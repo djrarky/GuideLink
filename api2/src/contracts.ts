@@ -3,6 +3,7 @@ export interface Listing {
   name: string
   category: string
   uhd?: boolean
+  aliases?: string[]
 }
 
 export interface GuideRow {
@@ -17,6 +18,12 @@ export interface GuideRow {
 export interface Feed {
   id: number
   channel: number | null
+  stream_id: string | null
+  group_id: number | null
+  group: string | null
+  group_internal: string | null
+  logo_type: string | null
+  sort: number | string | null
   stream_id_custom: string | null
   playlist_id: number
   is_vod: false
@@ -51,11 +58,15 @@ export interface Identity {
   stream_id: string
   name: string
   sid: string
-  confirmed: Record<number, { fingerprint: string | null, provider_labels: string | null }>
+  missing?: boolean
+  confirmed: Record<number, {
+    fingerprint: string | null
+    provider_labels: string | null
+    managed?: Partial<Pick<Feed, 'title_custom' | 'name_custom' | 'channel' | 'group_id' | 'stream_id_custom' | 'sort' | 'logo_type'>>
+  }>
 }
 
-export interface Baseline extends Target {
-  version: 2
+interface Snapshot extends Target {
   source: {
     metadata: {
       provider: string
@@ -66,7 +77,40 @@ export interface Baseline extends Target {
     entries: Listing[]
   }
   history: Record<number, Identity>
-  held: number[]
+}
+
+export interface Group { id: number, playlist_id: number, name: string, is_vod: boolean }
+export const thresholdKeys = [
+  'fuzzy_threshold', 'min_auto_score', 'min_auto_margin', 'sort_floor', 'min_alias_words', 'min_alias_chars',
+  'min_set_tokens', 'min_ratio_len_ratio', 'min_ratio_score', 'min_partial_len_ratio', 'min_partial_len',
+  'min_partial_ratio_score', 'max_short_token_len', 'min_token_similarity',
+] as const
+export type Thresholds = Record<typeof thresholdKeys[number], number>
+export interface Profile {
+  include_managed_groups: boolean
+  disable_other_groups: boolean
+  include_group_prefixes: string[]
+  exclude_group_regex: string[]
+  preserve_groups: string[]
+  preserve_group_name_regex: string[]
+  preserve_channel_title_regex: string[]
+  thresholds: Thresholds
+  bundled: boolean
+  aliases: { target_stream_id: string, aliases: string[] }[]
+}
+export interface Baseline extends Snapshot { version: 2, held: number[] }
+export interface SyncBaseline extends Snapshot {
+  version: 3
+  profile: Profile
+  // Presence means held. The value is the merge preference before quarantine.
+  held: Record<number, boolean>
+}
+export interface Selection {
+  playlist_id: number
+  channel: number
+  stream_id: string
+  candidates: number[]
+  hold: number[]
 }
 
 export type Topology = Record<number, number[]>
@@ -82,7 +126,7 @@ interface PageOptions { after_id: number, limit: number }
 // Intentionally narrower than API 2.1. No mutating, job, network or logging methods.
 export interface Context {
   dryRun: boolean
-  files: { readJson(path: string): Baseline | null }
+  files: { readJson(path: string): Baseline | SyncBaseline | null }
   epgs: {
     channels(id: number, page: PageOptions): Status & {
       processing: boolean, xmltv_date: string | null, channels: GuideRow[]
@@ -93,7 +137,9 @@ export interface Context {
       syncing: boolean, scrubbing: boolean, auto_merge: Preferences
     }) | null
   }
+  groups: { list(filter: PageOptions & { playlist_id: number, is_vod: false }): Group[] }
   channels: {
+    planLive?(selection: Selection): { primary: number, failovers: number[], applied: false, links_changed: boolean }
     list(filter: PageOptions & { playlist_id: number, is_vod: false, with: ['health', 'failovers'] }): Feed[]
   }
   heartbeat(progress: number, message: string): void

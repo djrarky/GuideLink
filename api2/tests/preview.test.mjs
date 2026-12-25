@@ -4,59 +4,9 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { runAction } from '../dist/guidelink-preview/plugin.js'
 import { labelDigest } from '../src/identity.ts'
+import { fixture, logo, payload } from './fixture.mjs'
 
-const payload = { region: 2, playlist_id: 9, epg_id: 8 }
-const logo = id => 'https://d2n0069hmnqmmx.cloudfront.net/epgdata/1.0/newchanlogos/512/512/skychb' + id + '.png'
 const manifest = JSON.parse(readFileSync('plugin.json', 'utf8'))
-
-function fixture() {
-  const name = 'Example Cinema'
-  const slot = { name, number: 310, category: 'Movies' }
-  const g = { id: 77, name, display_name: name, channel_id: '310.uk', additional_display_names: ['310'], icon: logo(31) }
-  const guide = [g]
-  const feeds = [1, 2, 3].map(id => ({
-    id, name, title: name, title_custom: name, name_custom: name,
-    playlist_id: payload.playlist_id, is_vod: false, channel: 310, stream_id_custom: '310.uk', fingerprint: String(id).repeat(64),
-    enabled: id === 2, can_merge: true, failover_ids: id === 2 ? [3, 1] : [],
-    catchup: '1', health: { live: true, video: { width: 1280, height: 720 } },
-  }))
-  const prefs = { prefer_catchup_as_primary: true, check_resolution: true, deactivate_failovers: true }
-  const pack = {
-    ...payload, version: 2, held: [],
-    history: {},
-    source: {
-      metadata: { provider: 'sky', provider_source: 'tvchannellists', region: '2', region_fields: { num: 2, itv: 'Local' } },
-      entries: [slot],
-    },
-  }
-  function bind() {
-    pack.history[310] = {
-      name: slot.name, sid: '31', stream_id: '310.uk',
-      confirmed: Object.fromEntries(feeds.map(c => [c.id, {
-        fingerprint: c.fingerprint, provider_labels: labelDigest(c),
-      }])),
-    }
-  }
-  bind()
-  // Force one row per page. The adapter has to keep going after a short page.
-  const page = (rows, after) => rows.filter(c => c.id > after).slice(0, 1)
-  const ctx = {
-    dryRun: true,
-    heartbeat() {},
-    files: { readJson(key) { assert.equal(key, 'sky-2-9-8.json'); return pack } },
-    playlists: { get: id => ({ id, syncing: false, scrubbing: false, auto_merge: { ...prefs } }) },
-    channels: { list: p => {
-      assert.equal(p.playlist_id, payload.playlist_id)
-      assert.equal(p.is_vod, false)
-      assert.deepEqual(p.with, ['health', 'failovers'])
-      return structuredClone(page(feeds, p.after_id))
-    } },
-    epgs: { channels: (id, p) => ({ id, processing: false, channels: page(guide, p.after_id) }) },
-    success: (_, data) => data,
-    failure: message => { throw new Error(message) },
-  }
-  return { pack, slot, g, guide, feeds, prefs, ctx, bind, run: () => runAction('preview', payload, ctx) }
-}
 
 test('manifest exposes only a manual read-only action and rejects apply', () => {
   assert.equal(manifest.api_version, '2.1.0')
