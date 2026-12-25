@@ -93,33 +93,34 @@ function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | Syn
   return { guide, generation, playlist, feeds, groups }
 }
 
-export function runAction(action: string, payload: Target, ctx: Context) {
-  if (action !== 'preview' || ctx.dryRun !== true) return ctx.failure('Only the dry-run preview is supported')
+// Both actions take the same complete, double-checked snapshot. The sync
+// adapter collects native revisions privately while the report is built.
+export function prepare(payload: Target, ctx: Context, planner = ctx.channels?.planLive) {
   if (!ctx.epgs?.channels || !ctx.playlists?.get || !ctx.channels?.list || !ctx.files?.readJson)
-    return ctx.failure('This preview needs imported-guide and live-inventory read access')
+    throw new Error('This preview needs imported-guide and live-inventory read access')
   const region = id(payload.region)
   const playlist_id = id(payload.playlist_id)
   const epg_id = id(payload.epg_id)
   const path = ['sky', region, playlist_id, epg_id].join('-') + '.json'
   const pack = ctx.files.readJson(path)
   if (pack && pack.version !== 2 && pack.version !== 3)
-    return ctx.failure('Export a version 3 baseline for sync or a version 2 baseline for assignment checks')
+    throw new Error('Export a version 3 baseline for sync or a version 2 baseline for assignment checks')
   if (!pack || pack.region !== region || pack.playlist_id !== playlist_id ||
       pack.epg_id !== epg_id || !validBaseline(pack))
-    return ctx.failure('Missing or mismatched GuideLink baseline')
+    throw new Error('Missing or mismatched GuideLink baseline')
 
-  if (pack.version === 3 && !ctx.groups?.list) return ctx.failure('Missing live group read access')
+  if (pack.version === 3 && !ctx.groups?.list) throw new Error('Missing live group read access')
   const native = NATIVE_PLAN && pack.version === 3
-  if (native && !ctx.channels.planLive) return ctx.failure('The native preview needs the live selection API')
+  if (native && !planner) throw new Error('The native preview needs the live selection API')
   ctx.heartbeat(10, 'Reading imported guide and live channels')
   const input = snapshot(ctx, pack)
   ctx.heartbeat(35, pack.version === 3 ? 'Matching all live streams' : 'Checking existing assignments')
   const report = preview(pack, input.guide, input.feeds, input.playlist.auto_merge,
-    input.groups, native ? selection => ctx.channels.planLive!(selection) : undefined)
+    input.groups, native ? planner : undefined)
   ctx.heartbeat(80, 'Checking for concurrent changes')
   if (JSON.stringify(input) !== JSON.stringify(snapshot(ctx, pack)) ||
       JSON.stringify(pack) !== JSON.stringify(ctx.files.readJson(path)))
-    return ctx.failure('Inputs changed during preview. Discard this comparison and retry when idle.')
+    throw new Error('Inputs changed during preview. Discard this comparison and retry when idle.')
 
   const nativeSummary = report.native ? ', ' + report.native.protected + ' protected, ' +
     report.native.blocked.length + ' blocked native plans, ' +
@@ -128,5 +129,12 @@ export function runAction(action: string, payload: Target, ctx: Context) {
     report.changes.length + ' changed ' + (report.changes.length === 1 ? 'chain' : 'chains') + ', ' +
     report.cross_links.length + (report.cross_links.length === 1 ? ' link' : ' links') + ' to inspect, ' +
     Object.values(report.review).reduce((sum, count) => sum + count, 0) + ' for review' + nativeSummary
+  const owned = new Set(input.feeds.filter(f => f.held_by_this_plugin).map(f => f.id))
+  return { summary, report, generation: input.generation, owned }
+}
+
+export function runAction(action: string, payload: Target, ctx: Context) {
+  if (action !== 'preview' || ctx.dryRun !== true) return ctx.failure('Only the dry-run preview is supported')
+  const { summary, report } = prepare(payload, ctx)
   return ctx.success(summary, report)
 }

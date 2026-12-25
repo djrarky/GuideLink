@@ -66,9 +66,13 @@ export interface DecisionRow {
 // Compare every stream offline without saving thousands of feed records in
 // the editor's run history. Hash a fixed column order, including no-ops.
 export function decisionDigest(rows: DecisionRow[]) {
-  const text = JSON.stringify(rows.map(r => [
+  return digest(rows.map(r => [
     r.id, r.decision, r.number, r.name, r.on, r.reason, r.deferred, r.score, r.tier, r.action, r.recover, r.desiredMerge,
-  ])).replace(/[^\x00-\x7f]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+  ]))
+}
+
+export function digest(value: unknown) {
+  const text = JSON.stringify(value).replace(/[^\x00-\x7f]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
   return bytesToHex(sha256(Uint8Array.from(text, c => c.charCodeAt(0))))
 }
 

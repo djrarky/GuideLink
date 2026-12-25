@@ -124,7 +124,16 @@ interface Status {
 }
 interface PageOptions { after_id: number, limit: number }
 
-// Intentionally narrower than API 2.1. No mutating, job, network or logging methods.
+export interface LivePlan {
+  primary: number
+  failovers: number[]
+  links_changed: boolean
+  applied: boolean
+  changed: number[]
+  revision: string
+}
+
+// Neither preview entrypoint can call the write API.
 export interface Context {
   dryRun: boolean
   files: { readJson(path: string): Baseline | SyncBaseline | null }
@@ -140,10 +149,10 @@ export interface Context {
   }
   groups: { list(filter: PageOptions & { playlist_id: number, is_vod: false }): Group[] }
   channels: {
-    planLive?(selection: Selection): { primary: number, failovers: number[], applied: false, links_changed: boolean }
+    planLive?(selection: Selection): LivePlan
     list(filter: PageOptions & { playlist_id: number, is_vod: false, with: ['health', 'failovers'] | ['health', 'failovers', 'holds'] }): Feed[]
   }
   heartbeat(progress: number, message: string): void
   success(summary: string, data: unknown): unknown
-  failure(summary: string): unknown
+  failure(summary: string, data?: unknown): unknown
 }

@@ -1,6 +1,7 @@
-# GuideLink Preview for m3u-editor 1.x
+# GuideLink for m3u-editor 1.x
 
-Stage 3A is a manual, read-only Sky UK sync preview for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972).
+This branch provides read-only Sky UK previews for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972)
+and a separate [Stage 3C manual sync](#run-an-isolated-sync) for an editor with the native live selection API.
 Use it on an isolated editor with the same playlist, guide and feed IDs as the
 PHP installation. The production PHP plugin stays at the repository root.
 
@@ -13,7 +14,7 @@ npm ci --ignore-scripts
 npm test
 ```
 
-Install **one** of the two output folders. Both contain the same plugin ID
+For read-only comparisons, install **one** of the two preview folders. Both contain the same plugin ID
 (`guidelink-preview`), matching rules and licenses.
 
 | Folder | Test editor |
@@ -100,10 +101,51 @@ The separate [Stage 3B administrator tool](migration/README.md) exports
 legacy hold evidence and verifies a one-time transfer on an upgraded
 database. The preview plugin cannot receive a production transfer.
 
-This build uses the existing source cache and imported guide. It does not
+The preview uses the existing source cache and imported guide. It does not
 refresh sources, persist identities, change quarantine, edit channels or
 apply a selection. The local projection cannot verify effective URL equality
 or weighted and multi-playlist policies.
+
+## Run an isolated sync
+
+Use `dist/sync/guidelink/` only in a disposable editor with the live policy
+and hold safeguards from [PR #1964](https://github.com/m3ue/m3u-editor/pull/1964).
+This is a development build with the installation ID `guidelink`. It adds
+`db_write` to the native preview permissions. It has no scheduled runs,
+hooks or network access. Keep production on the existing PHP plugin.
+
+1. Take a copy with matching channel, owner, playlist and installation IDs.
+   Stop imports and other writers on the copy. Register and trust the sync
+   package. Leave it disabled during the [hold transfer](migration/README.md).
+   Only native holds owned by this installation and user permit recovery.
+2. Put the version 3 baseline in `plugin-data/guidelink/` using the filename
+   above. Enable the package and run **Preview sync** with the three IDs.
+   Compare the saved chains and ownership before and after this read.
+3. Review the proposed numbers in `services`, `channel_updates`, `holds`,
+   `releases`, the ordered `changes` and the native planner report.
+   `deferred` counts hold actions outside complete, writable services.
+   An incomplete service keeps its saved chain. A service without a viable
+   primary or a standalone hold waits for review. An ordering disagreement
+   or cross-service link prevents issuing an approval code.
+4. Run **Apply reviewed sync** with the same IDs and the approval code in
+   the preview summary. The plugin repeats matching and planning, reads
+   inputs twice and compares the decisions and service revisions to the
+   preview. The code identifies the plan. The editor controls access.
+5. Compare channel IDs, primary IDs, ordered backups, inactive links and
+   hold owners with the original copy. Expect eligible legacy link ownership
+   to be recorded on the first sync. Preview again and use the new code to
+   check that an unchanged sync applies zero services.
+
+Only changed, complete selections go through `applyLive`. Each service has
+its own editor transaction. If a revision becomes stale, the sync stops.
+Check the reported service and any earlier committed services, then generate
+a fresh preview. Restore the isolated copy to undo a rehearsal. The plugin
+never retries writes automatically.
+
+This stage handles live selection, merge eligibility and failover ownership.
+It uses the exported source, profile and identity history. Source refresh,
+identity persistence, channel labels, guide mapping and scheduling remain
+outside this action. No VOD settings are written.
 
 ## Repeat an offline comparison
 

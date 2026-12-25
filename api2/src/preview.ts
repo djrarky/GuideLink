@@ -1,4 +1,5 @@
 import type { Baseline, Context, Feed, Group, Groups, GuideRow, Preferences, SyncBaseline, Topology } from './contracts.ts'
+import { nativeCheck } from './services.ts'
 import { decide, summarize } from './decisions.ts'
 import { verify } from './identity.ts'
 import { regionalFeeds } from './regional.ts'
@@ -61,32 +62,6 @@ function topology(feeds: Feed[], allowUnassigned: boolean) {
   return { saved, byId, linkCount, crossLinks, neighbours }
 }
 
-type Planner = NonNullable<Context['channels']['planLive']>
-
-function nativeCheck(playlist: number, neighbours: Map<number, Set<number>>, plan: Planner) {
-  const report = { protected: 0, planned: 0, link_updates: 0, blocked: [] as number[], differences: [] as number[] }
-  function check(channel: number, stream: string, feeds: Feed[], expected: number[]) {
-    // The host must see the whole service, including any proposed recovery.
-    const candidates = feeds.map(f => f.id)
-    const members = new Set(candidates)
-    const incomplete = feeds.some(f => (!f.can_merge && !f.held_by_this_plugin) ||
-      [...neighbours.get(f.id) ?? []].some(id => !members.has(id)))
-    if (incomplete || candidates.length > 100) {
-      report.blocked.push(channel)
-      return
-    }
-    const result = plan({ playlist_id: playlist, channel, stream_id: stream, candidates, hold: [] })
-    if (result.applied !== false || !Array.isArray(result.failovers) || typeof result.links_changed !== 'boolean')
-      throw new Error('Invalid live preview response')
-    report.planned++
-    // Ownership adoption can update storage without changing playback.
-    if (result.links_changed) report.link_updates++
-    const ranked = [result.primary, ...result.failovers]
-    if (ranked.length !== expected.length || ranked.some((id, i) => id !== expected[i])) report.differences.push(channel)
-  }
-  return { check, report }
-}
-
 export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds: Feed[],
                         preferences: Preferences, hostGroups: Group[], planLive?: Context['channels']['planLive']) {
   if (typeof preferences.check_resolution !== 'boolean' ||
@@ -110,7 +85,7 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
   const lineup = sync?.lineup ?? new SkySource(pack.source).channelsForRegion(pack.region, guide)
   const held = new Set(pack.version === 2 ? pack.held : Object.keys(pack.held).map(Number))
   const { saved, byId, linkCount, crossLinks, neighbours } = topology(feeds, !!sync)
-  const native = planLive && nativeCheck(pack.playlist_id, neighbours, planLive)
+  const native = planLive && nativeCheck(pack.playlist_id, neighbours, saved, planLive)
   const deferred = new Set<number>()
   const groups: Groups = new Map()
   const projected: Topology = {}
@@ -123,6 +98,7 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
     let slot = feed.channel
     const row = sync?.rows[i]
     if (row) {
+      if (native && row.action === 'quarantine') native.quarantine(feed, row, lineup)
       if (native && row.reason === 'merge_disabled') native.report.protected++
       if (row.decision === 'needs_review') flag(row.reason || row.on.split(':')[0] || 'ambiguous')
       if (row.deferred && row.number) deferred.add(row.number)
@@ -159,28 +135,30 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
     }
   }
 
-  // Leave a playable chain intact if one member is under user control.
-  // Even a disabled backup is still reachable through its primary.
+  const names: Record<number, string> = {}
+  function keep(number: number) {
+    const chain = saved[number]
+    if (!chain) return
+    projected[number] = chain
+    confirmed += chain.length
+    const slot = lineup.get(number)
+    if (slot) names[number] = slot.name
+  }
+
+  // A disabled backup is still playable through its primary. Preserve the
+  // whole chain if an operator controls a member or no candidate survives.
   if (native) {
     for (const [slot, chain] of Object.entries(saved)) {
       const protectedMember = chain.some(id => {
         const feed = byId.get(id)
         return feed?.held_by_this_plugin === false && feed.can_merge !== true
       })
-      if (protectedMember) {
-        native.report.blocked.push(Number(slot))
-        deferred.add(Number(slot))
-      }
+      if (protectedMember || !groups.has(Number(slot))) deferred.add(Number(slot))
     }
   }
-  const names: Record<number, string> = {}
   for (const number of deferred) {
-    const chain = saved[number]
-    if (!chain) continue
-    projected[number] = chain
-    confirmed += chain.length
-    const slot = lineup.get(number)
-    if (slot) names[number] = slot.name
+    native?.report.blocked.push(number)
+    keep(number)
   }
   for (const [number, group] of groups) {
     if (deferred.has(number)) continue
@@ -188,8 +166,18 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
     const verified = sync ? group : regionalFeeds(slot, group, pack.source.metadata.region_fields)
     for (const feed of group) if (!verified.includes(feed)) flag('region')
     const ids = project(verified, preferences)
-    if (!ids.length) { flag('no_eligible_primary'); continue }
-    native?.check(number, slot.stream, verified, ids)
+    if (!ids.length) {
+      flag('no_eligible_primary')
+      if (native) {
+        native.report.blocked.push(number)
+        keep(number)
+      }
+      continue
+    }
+    if (native && !native.check(number, slot.stream, verified, ids)) {
+      keep(number)
+      continue
+    }
     projected[number] = ids
     confirmed += ids.length
     names[number] = slot.name

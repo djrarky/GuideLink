@@ -9,7 +9,8 @@ preview package contains this tool or has write access.
 API 2.1 production installation with ID `guidelink`, the same numeric
 installation ID and the native holds table from
 [editor PR #1964](https://github.com/m3ue/m3u-editor/pull/1964).
-Until that package is available, use an isolated rehearsal database only.
+The [Stage 3C sync build](../README.md#run-an-isolated-sync) uses this ID for
+testing. Keep transfers on an isolated rehearsal database until release.
 
 ## Before upgrading
 
