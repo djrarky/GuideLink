@@ -96,7 +96,9 @@ including for a channel already held by a plugin. An unrelated edit leaves
 the hold intact. A preview installation cannot see the production plugin's
 holds. To compare a complete native recovery plan against PHP, use an
 isolated fixture with the equivalent holds assigned to the test plugin.
-There is no production hold importer in this build.
+The separate [Stage 3B administrator tool](migration/README.md) exports
+legacy hold evidence and verifies a one-time transfer on an upgraded
+database. The preview plugin cannot receive a production transfer.
 
 This build uses the existing source cache and imported guide. It does not
 refresh sources, persist identities, change quarantine, edit channels or
