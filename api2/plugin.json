@@ -1,0 +1,22 @@
+{
+  "id": "guidelink-preview",
+  "name": "GuideLink Preview",
+  "version": "0.2.0-alpha.1",
+  "api_version": "2.0.0",
+  "description": "Check existing Sky UK channel assignments and ordered backups against the last verified GuideLink baseline.",
+  "entrypoint": "plugin.js",
+  "capabilities": ["channel_processor"],
+  "permissions": ["db_read", "filesystem_read", "queue_jobs"],
+  "actions": [
+    {
+      "id": "preview",
+      "label": "Preview existing assignments",
+      "dry_run": true,
+      "fields": [
+        { "id": "playlist_id", "type": "model_select", "model": "App\\Models\\Playlist", "label": "Playlist", "required": true },
+        { "id": "epg_id", "type": "model_select", "model": "App\\Models\\Epg", "label": "Imported Sky EPG", "required": true },
+        { "id": "region", "type": "number", "label": "Sky region number", "required": true }
+      ]
+    }
+  ]
+}
