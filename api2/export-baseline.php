@@ -179,6 +179,6 @@ try {
     }
     echo $output, PHP_EOL;
 } catch (Throwable $error) {
-    file_put_contents('php://stderr', 'Baseline export failed. Check the selected profile and that the editor is idle. (' . get_class($error) . ')' . PHP_EOL);
+    file_put_contents('php://stderr', 'Baseline export failed. Check the selected profile and that the editor is idle. ('.get_class($error).')'.PHP_EOL);
     exit(1);
 }

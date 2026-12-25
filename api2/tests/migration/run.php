@@ -120,7 +120,7 @@ function run(PDO $db, PDO $concurrent, string $path): void
     $before = $channels();
     check($apply() === 1 && $before === $channels(), 'only ownership is transferred');
     check($db->query('SELECT * FROM extension_plugin_channel_holds ORDER BY channel_id')->fetchAll(PDO::FETCH_NUM)
-        === [[1,1,5],[11,2,5]], 'the original other owner is unchanged');
+        === [[1, 1, 5], [11, 2, 5]], 'the original other owner is unchanged');
     $db->exec('DELETE FROM extension_plugin_channel_holds WHERE channel_id=1');
     refused($plan, 'already been transferred');
     refused($apply, 'already been transferred');

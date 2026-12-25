@@ -79,7 +79,7 @@ final class HoldTransfer
 
     private function inspect(array $export, array $exclude): array
     {
-        $this->db->exec("SET LOCAL search_path = pg_catalog, public");
+        $this->db->exec('SET LOCAL search_path = pg_catalog, public');
         $this->db->exec("SET LOCAL TIME ZONE 'UTC'");
         if (($export['format'] ?? null) !== 'guidelink-holds-v1' || empty($export['snapshot']['identity'])
             || empty($export['captured']) || empty($export['php_version'])
