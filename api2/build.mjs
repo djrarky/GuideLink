@@ -24,11 +24,15 @@ for (const variant of ['stock', 'native', 'sync']) {
     manifest.id = 'guidelink'
     manifest.name = 'GuideLink'
     manifest.description = 'Manually preview and apply verified Sky UK live selections on an isolated editor.'
-    manifest.permissions.push('db_write')
+    manifest.permissions.push('db_write', 'plugin_state')
     manifest.actions.push({
       id: 'sync', label: 'Apply reviewed sync', dry_run: false,
       fields: [...manifest.actions[0].fields,
         { id: 'approval', type: 'text', label: 'Approval code from Preview sync', required: true }],
+    })
+    manifest.actions.push({
+      id: 'import_baseline', label: 'Import PHP baseline once', dry_run: false,
+      fields: manifest.actions[0].fields,
     })
   }
   await writeFile(output + '/plugin.json', JSON.stringify(manifest, null, 2) + '\n')

@@ -9,8 +9,12 @@ preview package contains this tool or has write access.
 API 2.1 production installation with ID `guidelink`, the same numeric
 installation ID and the native holds table from
 [editor PR #1964](https://github.com/m3ue/m3u-editor/pull/1964).
-The [Stage 3C sync build](../README.md#run-an-isolated-sync) uses this ID for
+The [manual sync build](../README.md#run-an-isolated-sync) uses this ID for
 testing. Keep transfers on an isolated rehearsal database until release.
+
+The hold export and the [profile and service baseline](../README.md#export-the-private-baseline)
+are separate. Capture both while PHP is idle. Transfer holds before enabling
+the plugin, then import the baseline once as the playlist owner.
 
 ## Before upgrading
 

@@ -3,41 +3,8 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runAction } from '../dist/sync/guidelink/plugin.js'
 import { runAction as previewOnly } from '../dist/native/guidelink-preview/plugin.js'
-import { syncFixture, incoming, payload } from './fixture.mjs'
-
-const version = '1'.repeat(64)
-
-function editor() {
-  const f = syncFixture()
-  const { ctx, feeds } = f
-  const applied = []
-  for (const feed of feeds) feed.held_by_this_plugin = false
-  ctx.trigger = 'manual'
-  ctx.expectedExtras = ['health', 'failovers', 'holds']
-  ctx.channels.planLive = ({ candidates, hold, channel }) => {
-    const primary = feeds.find(c => candidates.includes(c.id) && c.enabled)
-    const first = primary?.id ?? candidates[0]
-    const order = [...new Set([...(primary?.failover_ids ?? []), ...candidates])]
-    const failovers = order.filter(id => id !== first && candidates.includes(id))
-    const changed = [...hold, ...candidates.filter(id => feeds.find(f => f.id === id).held_by_this_plugin)]
-    return { primary: first, failovers, changed, links_changed: true, applied: false, revision: version }
-  }
-  ctx.channels.applyLive = (selection, revision) => {
-    const plan = ctx.channels.planLive(selection)
-    assert.equal(revision, plan.revision)
-    applied.push(selection)
-    return { ...plan, applied: true }
-  }
-  const preview = () => {
-    ctx.dryRun = true
-    return runAction('preview', payload, ctx)
-  }
-  const sync = approval => {
-    ctx.dryRun = false
-    return runAction('sync', { ...payload, approval }, ctx)
-  }
-  return { ...f, preview, sync, applied }
-}
+import { editor } from './editor.mjs'
+import { incoming, payload } from './fixture.mjs'
 
 test('only the separate, manual sync package can write, after review', () => {
   for (const path of ['guidelink-preview', 'native/guidelink-preview', 'sync/guidelink']) {
@@ -47,7 +14,9 @@ test('only the separate, manual sync package can write, after review', () => {
     assert.equal(m.permissions.includes('db_write'), writer)
     assert.equal(m.hooks, undefined)
     assert.equal(m.actions[0].dry_run, true)
-    assert.equal(m.actions.length, writer ? 2 : 1)
+    assert.equal(m.actions.length, writer ? 3 : 1)
+    assert.equal(m.permissions.includes('plugin_state'), writer)
+    if (writer) assert.equal(m.actions[2].id, 'import_baseline')
     if (writer) {
       assert.equal(m.actions[1].dry_run, false)
       assert.equal(m.actions[1].fields.at(-1).id, 'approval')

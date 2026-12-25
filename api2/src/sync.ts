@@ -2,9 +2,12 @@
 // schedule, generic channel updates or persistent copies of native plans.
 import type { Context, LivePlan, Selection, Target } from './contracts.ts'
 import { digest } from './decisions.ts'
+import { fromFile, targetOf } from './baseline.ts'
+import { nextHistory, validHistory } from './history.ts'
+import { openTarget, type StorageContext } from './storage.ts'
 import { prepare } from './plugin.ts'
 
-interface SyncContext extends Context {
+interface SyncContext extends StorageContext {
   trigger: string
   channels: Context['channels'] & {
     applyLive(selection: Selection, revision: string): LivePlan
@@ -33,7 +36,7 @@ function checked(selection: Selection, plan: LivePlan) {
   return { selection, plan }
 }
 
-function apply(ctx: SyncContext, pending: ServicePlan[]) {
+function apply(ctx: SyncContext, pending: ServicePlan[], finish: () => void) {
   const applied: number[] = []
   let rows = 0
   for (const { selection, plan } of pending) {
@@ -55,6 +58,12 @@ function apply(ctx: SyncContext, pending: ServicePlan[]) {
         '. Inspect that service and preview again.', { applied, stopped: slot })
     }
   }
+  try {
+    ctx.heartbeat(99, 'Checking service history')
+    finish()
+  } catch {
+    return ctx.failure('Live selections completed but service history was not confirmed. Preview again.', { applied, rows })
+  }
   return ctx.success(count(applied.length, 'service') + ' applied, ' + count(rows, 'channel record') + ' updated',
     { applied, rows, link_updates: pending.filter(p => p.plan.links_changed).length })
 }
@@ -62,25 +71,41 @@ function apply(ctx: SyncContext, pending: ServicePlan[]) {
 export function runAction(action: string, payload: Target & { approval?: string }, ctx: SyncContext) {
   const preview = action === 'preview' && ctx.dryRun === true
   const sync = action === 'sync' && ctx.dryRun === false
-  if (ctx.trigger !== 'manual' || (!preview && !sync)) return ctx.failure('Use the manual preview or sync action')
+  const importing = action === 'import_baseline' && ctx.dryRun === false
+  if (ctx.trigger !== 'manual' || (!preview && !sync && !importing)) return ctx.failure('Use a manual import, preview or sync action')
   if (!ctx.channels?.planLive || (sync && !ctx.channels.applyLive))
     return ctx.failure('The editor needs the native live selection API')
   if (sync && (typeof payload.approval !== 'string' || !/^[0-9a-f]{64}$/.test(payload.approval)))
     return ctx.failure('Supply the approval code from a fresh preview')
 
+  const target = targetOf(payload)
+  const state = openTarget(ctx, target, importing)
+  const load = importing ? fromFile(ctx, target) : state.load
+  const read = () => {
+    const pack = load()
+    if (pack?.version === 3 && !validHistory(pack.history)) throw new Error('Invalid Sky identity history')
+    return pack
+  }
   const plans: ServicePlan[] = []
-  const { report, summary, generation, owned } = prepare(payload, ctx, selection => {
+  const { report, summary, generation, owned, input, pack } = prepare(target, ctx, read, selection => {
     const plan = ctx.channels.planLive!(selection)
     plans.push(checked(selection, plan))
     return plan
   })
-  if (!report.sync || !report.native) return ctx.failure('Sync requires a version 3 baseline')
+  if (pack.version !== 3 || !report.sync || !report.native) return ctx.failure('Sync requires a version 3 baseline')
+  if (importing) {
+    ctx.heartbeat(95, 'Importing profile, source cache and confirmed identities')
+    const revision = state.install(pack)
+    return ctx.success('Imported GuideLink baseline. Run a native preview to verify it.', {
+      ...target, revision, identities: Object.keys(pack.history).length, aliases: pack.profile.aliases.length,
+    })
+  }
   if (!plans.length || report.native.differences.length || report.cross_links.length)
     return ctx.failure('Check missing services, native ordering and cross-service links before syncing', report)
 
   // Bind the review to all decisions and revisions, even unchanged services.
   // Native revisions cover channel inputs, holds, links, owner and ranking.
-  const approval = digest([report.region, generation, report.sync.digest, report.native, plans])
+  const approval = digest([ctx.user!.id, target, state.revision, generation, report.sync.digest, report.native, plans])
   const pending = plans.filter(({ plan }) => plan.changed.length || plan.links_changed)
   if (preview) {
     const services = pending.map(p => p.selection.channel)
@@ -92,9 +117,12 @@ export function runAction(action: string, payload: Target & { approval?: string 
     const channel_updates = pending.reduce((n, p) => n + p.plan.changed.length, 0)
     return ctx.success(summary + ', ' + count(pending.length, 'service') + ' to apply, ' +
       count(deferred, 'deferred hold action') + '. Approval ' + approval,
-      { ...report, approval, services, channel_updates, holds, releases, deferred })
+      { ...report, state_revision: state.revision, approval, services, channel_updates, holds, releases, deferred })
   }
   if (payload.approval !== approval)
     return ctx.failure('The approved plan changed. Preview again before syncing.')
-  return apply(ctx, pending)
+  const history = report.native.blocked.length ? pack.history :
+    nextHistory(pack, input.guide, input.feeds, report.names, plans.map(p => p.selection))
+  state.unchanged()
+  return apply(ctx, pending, state.prepareObservation(history))
 }

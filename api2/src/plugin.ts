@@ -1,34 +1,10 @@
 import type { Baseline, Context, Feed, Group, GuideRow, SyncBaseline, Target } from './contracts.ts'
-import { thresholdKeys } from './contracts.ts'
+import { fromFile, targetOf, validate } from './baseline.ts'
 import { preview } from './preview.ts'
 
 // The local comparator imports the same engine as the editor.
 export { decide, decisionDigest } from './decisions.ts'
 declare const NATIVE_PLAN: boolean
-
-function id(value: unknown) {
-  const number = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
-  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1)
-    throw new Error('Choose a playlist, an imported guide and a positive Sky region number')
-  return number
-}
-
-// Missing quarantine settings must never look like a request to release
-// existing holds. JSON from the previous editor has no runtime type checks.
-function validBaseline(pack: Baseline | SyncBaseline) {
-  if (!pack.history || !Object.keys(pack.history).length) return false
-  if (pack.version === 2) return Array.isArray(pack.held)
-  const { profile, held } = pack
-  if (!held || typeof held !== 'object' || Array.isArray(held) ||
-      Object.entries(held).some(([key, value]) => !/^[1-9]\d*$/.test(key) || typeof value !== 'boolean')) return false
-  if (!profile?.thresholds || !thresholdKeys.every(key => Number.isFinite(profile.thresholds[key])) ||
-      typeof profile.disable_other_groups !== 'boolean' || typeof profile.include_managed_groups !== 'boolean' ||
-      typeof profile.bundled !== 'boolean' || !Array.isArray(profile.aliases)) return false
-  const strings = (list: string[]) => Array.isArray(list) && list.every(item => typeof item === 'string')
-  return [profile.include_group_prefixes, profile.exclude_group_regex, profile.preserve_groups,
-    profile.preserve_group_name_regex, profile.preserve_channel_title_regex].every(strings) &&
-    profile.aliases.every(row => typeof row?.target_stream_id === 'string' && strings(row.aliases))
-}
 
 // A short page can be followed by another page. Only an empty page is final.
 function readPages<T extends { id: number }>(read: (cursor: number) => T[]) {
@@ -95,19 +71,11 @@ function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | Syn
 
 // Both actions take the same complete, double-checked snapshot. The sync
 // adapter collects native revisions privately while the report is built.
-export function prepare(payload: Target, ctx: Context, planner = ctx.channels?.planLive) {
-  if (!ctx.epgs?.channels || !ctx.playlists?.get || !ctx.channels?.list || !ctx.files?.readJson)
+export function prepare(target: Target, ctx: Context, read: () => Baseline | SyncBaseline | null,
+                        planner = ctx.channels?.planLive) {
+  if (!ctx.epgs?.channels || !ctx.playlists?.get || !ctx.channels?.list)
     throw new Error('This preview needs imported-guide and live-inventory read access')
-  const region = id(payload.region)
-  const playlist_id = id(payload.playlist_id)
-  const epg_id = id(payload.epg_id)
-  const path = ['sky', region, playlist_id, epg_id].join('-') + '.json'
-  const pack = ctx.files.readJson(path)
-  if (pack && pack.version !== 2 && pack.version !== 3)
-    throw new Error('Export a version 3 baseline for sync or a version 2 baseline for assignment checks')
-  if (!pack || pack.region !== region || pack.playlist_id !== playlist_id ||
-      pack.epg_id !== epg_id || !validBaseline(pack))
-    throw new Error('Missing or mismatched GuideLink baseline')
+  const pack = validate(read(), target)
 
   if (pack.version === 3 && !ctx.groups?.list) throw new Error('Missing live group read access')
   const native = NATIVE_PLAN && pack.version === 3
@@ -119,7 +87,7 @@ export function prepare(payload: Target, ctx: Context, planner = ctx.channels?.p
     input.groups, native ? planner : undefined)
   ctx.heartbeat(80, 'Checking for concurrent changes')
   if (JSON.stringify(input) !== JSON.stringify(snapshot(ctx, pack)) ||
-      JSON.stringify(pack) !== JSON.stringify(ctx.files.readJson(path)))
+      JSON.stringify(pack) !== JSON.stringify(read()))
     throw new Error('Inputs changed during preview. Discard this comparison and retry when idle.')
 
   const nativeSummary = report.native ? ', ' + report.native.protected + ' protected, ' +
@@ -130,11 +98,12 @@ export function prepare(payload: Target, ctx: Context, planner = ctx.channels?.p
     report.cross_links.length + (report.cross_links.length === 1 ? ' link' : ' links') + ' to inspect, ' +
     Object.values(report.review).reduce((sum, count) => sum + count, 0) + ' for review' + nativeSummary
   const owned = new Set(input.feeds.filter(f => f.held_by_this_plugin).map(f => f.id))
-  return { summary, report, generation: input.generation, owned }
+  return { summary, report, generation: input.generation, owned, pack, input }
 }
 
 export function runAction(action: string, payload: Target, ctx: Context) {
   if (action !== 'preview' || ctx.dryRun !== true) return ctx.failure('Only the dry-run preview is supported')
-  const { summary, report } = prepare(payload, ctx)
+  const target = targetOf(payload)
+  const { summary, report } = prepare(target, ctx, fromFile(ctx, target))
   return ctx.success(summary, report)
 }

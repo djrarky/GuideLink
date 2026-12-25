@@ -1,11 +1,11 @@
 # GuideLink for m3u-editor 1.x
 
 This branch provides read-only Sky UK previews for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972)
-and a separate [Stage 3C manual sync](#run-an-isolated-sync) for an editor with the native live selection API.
+and a separate [Stage 4 manual sync with native storage](#run-an-isolated-sync) for an editor with the native live selection API.
 Use it on an isolated editor with the same playlist, guide and feed IDs as the
 PHP installation. The production PHP plugin stays at the repository root.
 
-## Run a preview
+## Run a file-based comparison
 
 Build from `api2/` with Node 22.18 or newer.
 
@@ -47,7 +47,7 @@ preferences and service evidence. The exporter verifies UUID-based bindings
 before translating them to the numeric-ID fingerprint used by API 2.1.
 The Sky UK rules and bundled aliases ship with the preview.
 
-Place the file in the test editor's local storage under
+For the two comparison packages, place the file in local storage under
 `plugin-data/guidelink-preview/` with the same filename. Keep it private and
 outside Git. Export again after changing the profile or syncing in PHP.
 Version 2 files only check existing assignments. A full sync preview needs
@@ -111,27 +111,33 @@ or weighted and multi-playlist policies.
 Use `dist/sync/guidelink/` only in a disposable editor with the live policy
 and hold safeguards from [PR #1964](https://github.com/m3ue/m3u-editor/pull/1964).
 This is a development build with the installation ID `guidelink`. It adds
-`db_write` to the native preview permissions. It has no scheduled runs,
-hooks or network access. Keep production on the existing PHP plugin.
+`db_write` and `plugin_state` to the native preview permissions. It has no
+scheduled runs, hooks or network access. Keep production on the PHP plugin.
 
 1. Take a copy with matching channel, owner, playlist and installation IDs.
    Stop imports and other writers on the copy. Register and trust the sync
    package. Leave it disabled during the [hold transfer](migration/README.md).
    Only native holds owned by this installation and user permit recovery.
-2. Put the version 3 baseline in `plugin-data/guidelink/` using the filename
-   above. Enable the package and run **Preview sync** with the three IDs.
-   Compare the saved chains and ownership before and after this read.
-3. Review the proposed numbers in `services`, `channel_updates`, `holds`,
+2. Put the [version 3 export](#export-the-private-baseline) in local storage at
+   `plugin-data/guidelink/sky-<region>-<playlist>-<guide>.json`. Enable the
+   package. As the playlist owner, run **Import PHP baseline once** with the
+   same three IDs. Check the returned revision, identity and alias counts.
+   This action saves plugin data only. It refuses to overwrite a target.
+3. Move the private file out of the editor and restart the test worker.
+   Run **Preview sync** with the same IDs. Compare the saved chains, hold
+   owners and state revision before and after this read.
+4. Review the proposed numbers in `services`, `channel_updates`, `holds`,
    `releases`, the ordered `changes` and the native planner report.
    `deferred` counts hold actions outside complete, writable services.
    An incomplete service keeps its saved chain. A service without a viable
    primary or a standalone hold waits for review. An ordering disagreement
    or cross-service link prevents issuing an approval code.
-4. Run **Apply reviewed sync** with the same IDs and the approval code in
+5. Run **Apply reviewed sync** with the same IDs and the approval code in
    the preview summary. The plugin repeats matching and planning, reads
    inputs twice and compares the decisions and service revisions to the
-   preview. The code identifies the plan. The editor controls access.
-5. Compare channel IDs, primary IDs, ordered backups, inactive links and
+   preview. A change to the user, target or state revision also invalidates
+   the code. The editor controls access.
+6. Compare channel IDs, primary IDs, ordered backups, inactive links and
    hold owners with the original copy. Expect eligible legacy link ownership
    to be recorded on the first sync. Preview again and use the new code to
    check that an unchanged sync applies zero services.
@@ -142,16 +148,39 @@ Check the reported service and any earlier committed services, then generate
 a fresh preview. Restore the isolated copy to undo a rehearsal. The plugin
 never retries writes automatically.
 
-This stage handles live selection, merge eligibility and failover ownership.
-It uses the exported source, profile and identity history. Source refresh,
-identity persistence, channel labels, guide mapping and scheduling remain
-outside this action. No VOD settings are written.
+### What persists after import
+
+* `storage.ts` keeps settings, selected aliases and confirmed Sky identities
+  in `ctx.state` for each playlist, guide and region. The editor scopes the
+  document to the installation and user. A writer lock and revision check
+  protect the whole document, including other targets. The limit is 4 MiB.
+* The parsed TV Channel Lists lineup lives separately in `ctx.store` under
+  its content digest. Identical lineups share one entry, up to 256 KiB each.
+  An absent or changed entry stops the run. Only the explicit import action
+  reads the file. Preview and sync use native storage even after a restart.
+* The editor supplies live feeds and current hold ownership on every run.
+  A historical quarantine list in an export never authorizes recovery.
+* `history.ts` prepares observations for reviewed selections. The plugin
+  saves changed evidence only after all selected services succeed. A blocked
+  service, incomplete service IDs or interrupted writes leave the previous
+  evidence in place. Until channel labels are written, the matcher keeps
+  checking the last managed name through a seasonal change.
+
+Keep a private backup of the imported state and cache together. A failed
+state write during import may leave an unreferenced cache entry. Retrying
+the same import reuses it. If a sync reports a failed history write, inspect
+the committed services and preview again.
+
+The cached lineup stays fixed. Automatic source refresh, native profile
+editing, channel labels, guide mapping and scheduling are still pending.
+The plugin leaves VOD settings untouched.
 
 ## Repeat an offline comparison
 
 Keep both captures outside Git. Run
 `npm run compare -- /private/capture.json /private/host-result.json`.
-The optional second file is the editor's plugin result. The first file contains
+The optional second file is the editor's preview result from any of the three
+packages. Keep approval codes private. The first file contains
 separate input and reference sections. Only the input reaches the plugin.
 
 | Field | Contents |

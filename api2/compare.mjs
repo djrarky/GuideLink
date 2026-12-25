@@ -100,6 +100,22 @@ console.log(JSON.stringify({
 if (hostResult) {
   const host = JSON.parse(await readFile(hostResult, 'utf8'))
   const { native, ...report } = host.data ?? {}
+  // The sync package adds approval and write estimates. Validate those
+  // separately and still compare the complete matching report with PHP.
+  if (Object.hasOwn(report, 'state_revision')) {
+    const { state_revision, approval, services, channel_updates, holds, releases, deferred } = report
+    if (!native || !Number.isSafeInteger(state_revision) || state_revision < 1 ||
+        typeof approval !== 'string' || !/^[0-9a-f]{64}$/.test(approval) ||
+        !Array.isArray(services) || new Set(services).size !== services.length ||
+        services.some(n => !Number.isSafeInteger(n) || !projected[n]) ||
+        services.length < native.link_updates ||
+        [channel_updates, holds, releases, deferred].some(n => !Number.isSafeInteger(n) || n < 0) ||
+        holds + releases + deferred !== result.sync?.quarantine.planned)
+      throw new Error('Inconsistent native preview summary')
+    for (const field of ['state_revision', 'approval', 'services', 'channel_updates', 'holds', 'releases', 'deferred'])
+      delete report[field]
+    console.log('Verified native state revision ' + state_revision + ', ' + services.length + ' pending services.')
+  }
   if (host.success !== true || !isDeepStrictEqual(report, result))
     throw new Error('Rust host and offline reports differ')
   if (native) {

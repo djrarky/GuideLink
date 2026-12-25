@@ -57,7 +57,7 @@ export interface Target {
 
 export interface Identity {
   stream_id: string
-  name: string
+  name: string | null
   sid: string
   missing?: boolean
   confirmed: Record<number, {

@@ -15,7 +15,7 @@ interface Slot {
   labels: string[]
 }
 
-function numberedGuide(rows: GuideRow[]) {
+export function numberedGuide(rows: GuideRow[]) {
   const slots = new Map<number, Slot>()
   const streams = new Set<string>()
   const ids = new Set<string>()
