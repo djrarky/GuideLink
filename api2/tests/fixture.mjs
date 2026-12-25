@@ -44,7 +44,7 @@ export function fixture() {
     channels: { list: p => {
       assert.equal(p.playlist_id, payload.playlist_id)
       assert.equal(p.is_vod, false)
-      assert.deepEqual(p.with, ['health', 'failovers'])
+      assert.deepEqual(p.with, ctx.expectedExtras ?? ['health', 'failovers'])
       return structuredClone(page(feeds, p.after_id))
     } },
     epgs: { channels: (id, p) => ({ id, processing: false, channels: page(guide, p.after_id) }) },

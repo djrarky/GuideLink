@@ -1,6 +1,6 @@
 # GuideLink Preview for m3u-editor 1.x
 
-Stage 2 is a manual, read-only Sky UK sync preview for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972).
+Stage 3A is a manual, read-only Sky UK sync preview for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972).
 Use it on an isolated editor with the same playlist, guide and feed IDs as the
 PHP installation. The production PHP plugin stays at the repository root.
 
@@ -78,11 +78,25 @@ Host calls do not share a database transaction.
    differences in primaries, backup membership or order. `cross_links` also
    covers links owned by inactive feeds.
 6. In the native package, inspect `native.blocked` and `native.differences`.
-   A blocked service has no verified native plan. For example, a PHP hold
-   carries no Rust ownership record. The preview cannot assume permission to
-   restore a disabled merge flag. `native.link_updates` counts services where
+   The native build requests `with: ['holds']` on both inventory reads.
+   Only `held_by_this_plugin` grants recovery eligibility. The standard build
+   still uses PHP evidence for offline comparison. The native build ignores
+   that historical grant, including after a user takes back a hold. Missing
+   or contradictory ownership stops the preview.
+
+   `native.protected` counts merge-disabled feeds without a current hold
+   owned by this plugin. They stay outside recovery and quarantine plans.
+   A protected member blocks its active chain, preserving the saved order.
+   `native.link_updates` counts services where
    the host would update link records, including ownership adoption when
    playback order is unchanged.
+
+Use **Disable Merge** on the selected live channels to keep merging off,
+including for a channel already held by a plugin. An unrelated edit leaves
+the hold intact. A preview installation cannot see the production plugin's
+holds. To compare a complete native recovery plan against PHP, use an
+isolated fixture with the equivalent holds assigned to the test plugin.
+There is no production hold importer in this build.
 
 This build uses the existing source cache and imported guide. It does not
 refresh sources, persist identities, change quarantine, edit channels or

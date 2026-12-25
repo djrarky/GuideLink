@@ -76,7 +76,10 @@ function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | Syn
     return page
   }) : []
   const feeds = readPages<Feed>(after_id => {
-    const page = ctx.channels.list({ playlist_id, is_vod: false, with: ['health', 'failovers'], after_id, limit: 500 })
+    const page = ctx.channels.list({
+      playlist_id, is_vod: false, after_id, limit: 500,
+      with: NATIVE_PLAN && version === 3 ? ['health', 'failovers', 'holds'] : ['health', 'failovers'],
+    })
     for (const feed of page) {
       if (feed.playlist_id !== playlist_id || feed.is_vod !== false ||
           !feed.health || ![true, false, null].includes(feed.health.live) || !Array.isArray(feed.failover_ids))
@@ -118,7 +121,8 @@ export function runAction(action: string, payload: Target, ctx: Context) {
       JSON.stringify(pack) !== JSON.stringify(ctx.files.readJson(path)))
     return ctx.failure('Inputs changed during preview. Discard this comparison and retry when idle.')
 
-  const nativeSummary = report.native ? ', ' + report.native.blocked.length + ' blocked native plans, ' +
+  const nativeSummary = report.native ? ', ' + report.native.protected + ' protected, ' +
+    report.native.blocked.length + ' blocked native plans, ' +
     report.native.differences.length + ' native order differences' : ''
   const summary = report.primaries + ' primaries, ' + report.failovers + ' active backups, ' +
     report.changes.length + ' changed ' + (report.changes.length === 1 ? 'chain' : 'chains') + ', ' +

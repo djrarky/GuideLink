@@ -38,6 +38,7 @@ const uncertain = (m: Match) => m.reason === 'fingerprint_unverified' || m.reaso
 const preserved = (m: Match) => uncertain(m) || m.reason === 'group_preserved' || m.reason === 'title_preserved'
 
 function quarantine(feed: Feed, m: Match, held: boolean, enabled: boolean, linked: boolean) {
+  if (m.reason === 'merge_disabled') return ''
   const waiting = held && uncertain(m)
   if (preserved(m) && !waiting) return ''
   if (enabled && (waiting || !confirmed(m))) {
@@ -83,7 +84,10 @@ export function decide(pack: SyncBaseline, guide: GuideRow[], feeds: Feed[], gro
   for (const feed of feeds) {
     if (feed.failover_ids.length) linked.add(feed.id)
     for (const id of feed.failover_ids) linked.add(id)
-    const reason = exclude(feed)
+    // A disabled feed without our native hold cannot be reclaimed, even
+    // with an exact match. Keep it out of the regional fallback decision.
+    const reason = feed.held_by_this_plugin === false && feed.can_merge !== true
+      ? 'merge_disabled' : exclude(feed)
     if (reason) {
       results.push({ decision: 'excluded', on: '', reason, score: '', tier: '' })
       continue

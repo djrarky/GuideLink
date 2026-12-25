@@ -64,13 +64,12 @@ function topology(feeds: Feed[], allowUnassigned: boolean) {
 type Planner = NonNullable<Context['channels']['planLive']>
 
 function nativeCheck(playlist: number, neighbours: Map<number, Set<number>>, plan: Planner) {
-  const report = { planned: 0, link_updates: 0, blocked: [] as number[], differences: [] as number[] }
+  const report = { protected: 0, planned: 0, link_updates: 0, blocked: [] as number[], differences: [] as number[] }
   function check(channel: number, stream: string, feeds: Feed[], expected: number[]) {
-    // Legacy holds have no Rust ownership record. Never ask the host to
-    // take over a disabled feed or plan only part of a linked service.
+    // The host must see the whole service, including any proposed recovery.
     const candidates = feeds.map(f => f.id)
     const members = new Set(candidates)
-    const incomplete = feeds.some(f => f.can_merge !== true ||
+    const incomplete = feeds.some(f => (!f.can_merge && !f.held_by_this_plugin) ||
       [...neighbours.get(f.id) ?? []].some(id => !members.has(id)))
     if (incomplete || candidates.length > 100) {
       report.blocked.push(channel)
@@ -95,6 +94,18 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
       preferences.deactivate_failovers !== true)
     throw new Error('Missing or unsupported merge preferences')
 
+  if (planLive && pack.version === 3) {
+    // Only the editor can grant recovery. The PHP baseline is historical
+    // evidence and must never recreate a hold the user has taken back.
+    const owned: SyncBaseline['held'] = {}
+    for (const f of feeds) {
+      if (typeof f.held_by_this_plugin !== 'boolean' ||
+          (f.held_by_this_plugin && (f.can_merge !== false || f.enabled !== false)))
+        throw new Error('Missing or inconsistent live hold ownership')
+      if (f.held_by_this_plugin) owned[f.id] = true
+    }
+    pack = { ...pack, held: owned }
+  }
   const sync = pack.version === 3 ? decide(pack, guide, feeds, hostGroups) : undefined
   const lineup = sync?.lineup ?? new SkySource(pack.source).channelsForRegion(pack.region, guide)
   const held = new Set(pack.version === 2 ? pack.held : Object.keys(pack.held).map(Number))
@@ -112,6 +123,7 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
     let slot = feed.channel
     const row = sync?.rows[i]
     if (row) {
+      if (native && row.reason === 'merge_disabled') native.report.protected++
       if (row.decision === 'needs_review') flag(row.reason || row.on.split(':')[0] || 'ambiguous')
       if (row.deferred && row.number) deferred.add(row.number)
       if (!row.recover || !row.number) {
@@ -147,15 +159,31 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
     }
   }
 
+  // Leave a playable chain intact if one member is under user control.
+  // Even a disabled backup is still reachable through its primary.
+  if (native) {
+    for (const [slot, chain] of Object.entries(saved)) {
+      const protectedMember = chain.some(id => {
+        const feed = byId.get(id)
+        return feed?.held_by_this_plugin === false && feed.can_merge !== true
+      })
+      if (protectedMember) {
+        native.report.blocked.push(Number(slot))
+        deferred.add(Number(slot))
+      }
+    }
+  }
   const names: Record<number, string> = {}
   for (const number of deferred) {
     const chain = saved[number]
     if (!chain) continue
     projected[number] = chain
     confirmed += chain.length
-    names[number] = lineup.get(number)!.name
+    const slot = lineup.get(number)
+    if (slot) names[number] = slot.name
   }
   for (const [number, group] of groups) {
+    if (deferred.has(number)) continue
     const slot = lineup.get(number)!
     const verified = sync ? group : regionalFeeds(slot, group, pack.source.metadata.region_fields)
     for (const feed of group) if (!verified.includes(feed)) flag('region')

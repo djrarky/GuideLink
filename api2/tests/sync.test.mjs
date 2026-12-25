@@ -182,10 +182,58 @@ test('only the native build requests plan access, never writes or assumes legacy
   const before = structuredClone(f.feeds)
   assert.equal(f.run().native, undefined)
   assert.equal(calls, 0)
-  assert.deepEqual(preview().native, { planned: 1, link_updates: 1, differences: [310], blocked: [] })
-  assert.deepEqual(f.feeds, before)
+  f.ctx.expectedExtras = ['health', 'failovers', 'holds']
+  assert.throws(preview, /ownership/)
+  for (const feed of f.feeds) feed.held_by_this_plugin = false
+  assert.deepEqual(preview().native, { protected: 0, planned: 1, link_updates: 1, differences: [310], blocked: [] })
+  assert.deepEqual(f.feeds.map(({ held_by_this_plugin, ...feed }) => feed), before)
   f.feeds[0].can_merge = false
   f.pack.held[1] = true
-  assert.deepEqual(preview().native, { planned: 0, link_updates: 0, differences: [], blocked: [310] })
+  const manual = preview()
+  assert.equal(manual.sync.quarantine.planned, 0)
+  assert.equal(manual.held, 0)
+  assert.deepEqual(manual.changes, [])
+  assert.deepEqual(manual.native, { protected: 1, planned: 0, link_updates: 0, differences: [], blocked: [310] })
   assert.equal(calls, 1)
+})
+
+test('native recovery follows current ownership and rejects changed or conflicting holds', () => {
+  const f = syncFixture()
+  f.ctx.expectedExtras = ['health', 'failovers', 'holds']
+  const preview = () => native('preview', payload, f.ctx)
+  for (const feed of f.feeds) feed.held_by_this_plugin = false
+  const [backup, primary] = f.feeds
+  primary.failover_ids = [3]
+  backup.can_merge = false
+  backup.held_by_this_plugin = true
+  f.ctx.channels.planLive = ({ candidates }) => ({
+    primary: 2, failovers: candidates.includes(1) ? [3, 1] : [3], applied: false, links_changed: false,
+  })
+  const owned = preview()
+  assert.equal(owned.sync.quarantine.release, 1)
+  assert.equal(owned.held, 1)
+  assert.deepEqual(owned.projected[310], [2, 3, 1])
+  assert.equal(owned.native.planned, 1)
+  backup.can_merge = true
+  assert.throws(preview, /ownership/)
+  backup.can_merge = false
+  f.ctx.heartbeat = progress => { if (progress === 80) backup.held_by_this_plugin = false }
+  assert.throws(preview, /changed during preview/)
+  f.pack.held[1] = true
+  const manual = preview()
+  assert.equal(manual.native.protected, 1)
+  assert.equal(manual.sync.quarantine.planned, 0)
+  assert.deepEqual(manual.projected[310], [2, 3])
+})
+
+test('a manually disabled primary keeps its saved service and is never submitted', () => {
+  const f = syncFixture()
+  f.ctx.expectedExtras = ['health', 'failovers', 'holds']
+  f.ctx.channels.planLive = () => assert.fail('Protected service was submitted')
+  for (const feed of f.feeds) feed.held_by_this_plugin = false
+  f.feeds[1].can_merge = false
+  const result = native('preview', payload, f.ctx)
+  assert.deepEqual(result.native.blocked, [310])
+  assert.deepEqual(result.projected[310], [2, 3, 1])
+  assert.deepEqual(result.changes, [])
 })
