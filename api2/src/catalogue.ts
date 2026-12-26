@@ -9,6 +9,7 @@ export type Decision = 'auto_apply' | 'fingerprint' | 'needs_review' | 'unmatche
 export interface Match {
   decision: Decision
   source?: Service
+  conflict?: string
   on: string
   reason: string
   tier: number | ''
@@ -147,7 +148,7 @@ export class Catalogue {
     if (!hit) return unmatched()
     return {
       source: hit.source, decision: hit.confident && hit.source.stream ? 'auto_apply' : 'needs_review',
-      on: 'fuzzy:' + hit.key, score: hit.score, tier: 4, reason: '',
+      on: 'fuzzy:' + hit.key, conflict: hit.conflict, score: hit.score, tier: 4, reason: '',
     }
   }
 

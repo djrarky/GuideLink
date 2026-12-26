@@ -57,6 +57,12 @@ for (const variant of ['stock', 'native', 'sync']) {
     })
     manifest.actions.push({ id: 'scheduled_sync', label: 'Scheduled sync (scheduler only)', fields: [] })
     manifest.actions.push(...profileActions(manifest.actions[0].fields))
+    manifest.actions.push({
+      id: 'check_channels', label: 'Check Channels', dry_run: true,
+      fields: [...manifest.actions[0].fields,
+        { id: 'max_age_days', type: 'number', label: 'Measurement age in days (0 disables age checks)', default: 30 },
+        { id: 'channel_number', type: 'number', label: 'Show details for Sky number (optional)' }],
+    })
     manifest.schedules = [{ action: 'scheduled_sync', enabled_setting: 'schedule_enabled', cron_setting: 'schedule_cron' }]
   }
   await writeFile(output + '/plugin.json', JSON.stringify(manifest, null, 2) + '\n')

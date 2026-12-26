@@ -81,7 +81,20 @@ export function digest(value: unknown) {
   return bytesToHex(sha256(Uint8Array.from(text, c => c.charCodeAt(0))))
 }
 
-export function decide(pack: SyncBaseline, guide: GuideRow[], feeds: Feed[], groups: Group[]) {
+export function nativeHolds(feeds: Feed[]) {
+  // Only the editor can grant recovery. The PHP baseline is historical
+  // evidence and must never recreate a hold the user has taken back.
+  const owned: SyncBaseline['held'] = {}
+  for (const f of feeds) {
+    if (typeof f.held_by_this_plugin !== 'boolean' ||
+        (f.held_by_this_plugin && (f.can_merge !== false || f.enabled !== false)))
+      throw new Error('Missing or inconsistent live hold ownership')
+    if (f.held_by_this_plugin) owned[f.id] = true
+  }
+  return owned
+}
+
+export function matchPlaylist(pack: SyncBaseline, guide: GuideRow[], feeds: Feed[], groups: Group[]) {
   const lineup = new SkySource(pack.source).channelsForRegion(pack.region, guide, pack.profile)
   const exclude = scope(pack.profile, lineup, groups)
   const match = matcher(lineup, pack)
@@ -123,6 +136,11 @@ export function decide(pack: SyncBaseline, guide: GuideRow[], feeds: Feed[], gro
       deferred.add(m.source.stream)
   }
 
+  return { lineup, results, linked, deferred }
+}
+
+export function decide(pack: SyncBaseline, guide: GuideRow[], feeds: Feed[], groups: Group[]) {
+  const { lineup, results, linked, deferred } = matchPlaylist(pack, guide, feeds, groups)
   const rows = results.map((m, i): DecisionRow => {
     const f = feeds[i]!
     const held = Object.hasOwn(pack.held, f.id)

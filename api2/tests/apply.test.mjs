@@ -15,7 +15,7 @@ test('only the separate, manual sync package can write, after review', () => {
     assert.equal(m.hooks, undefined)
     assert.equal(m.actions[0].dry_run, true)
     assert.deepEqual(m.actions.map(a => a.id), writer
-      ? ['preview', 'sync', 'import_baseline', 'refresh', 'scheduled_sync', 'load_regions', 'create_profile', 'view_profile', 'edit_profile']
+      ? ['preview', 'sync', 'import_baseline', 'refresh', 'scheduled_sync', 'load_regions', 'create_profile', 'view_profile', 'edit_profile', 'check_channels']
       : ['preview'])
     assert.equal(m.permissions.includes('plugin_state'), writer)
     assert.equal(m.permissions.includes('network_egress'), writer)

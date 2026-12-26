@@ -1,4 +1,5 @@
 import type { Context, SyncBaseline, Target } from './contracts.ts'
+import { validObservations, type Observation } from './failover-history.ts'
 import { validHistory } from './history.ts'
 import { Busy } from './activity.ts'
 import { digest } from './decisions.ts'
@@ -23,6 +24,7 @@ interface SavedTarget extends Target {
   profile: SyncBaseline['profile']
   history: SyncBaseline['history']
   sourceDigest: string
+  coverage?: Observation[]
   needsReview?: true
 }
 interface Document {
@@ -104,12 +106,19 @@ export function openTarget(ctx: StorageContext, target: Target, creating: boolea
   }
 
   // Check the entire user document before writing the cache or any live rows.
-  function prepareSave(data: SavedTarget) {
+  function prepareSave(data: SavedTarget, observed = false) {
     if (ctx.dryRun) throw new Error('Cannot change GuideLink state in preview')
     const destination = key(data)
     if (destination !== id && targets[destination]) throw new Error('That region already has a profile')
     const next: Document = { version: 1, targets: { ...targets, [destination]: data } }
     if (destination !== id) delete next.targets[id]
+    // A different guide or region on this playlist breaks continuity.
+    if (observed) {
+      for (const [other, entry] of Object.entries(next.targets)) {
+        if (other !== destination && entry.playlist_id === target.playlist_id && entry.coverage)
+          next.targets[other] = { ...entry, coverage: undefined }
+      }
+    }
     sized(next, 4 * 1024 * 1024)
     return () => {
       const result = ctx.state.replace(revision, next)
@@ -126,7 +135,8 @@ export function openTarget(ctx: StorageContext, target: Target, creating: boolea
         canonical(saved.profile) === canonical(profile)) return revision
     const cache = 'lineup:' + sourceDigest
     sized(source, 256 * 1024)
-    const save = prepareSave({ ...target, region, profile, history, sourceDigest, ...(needsReview && { needsReview }) })
+    const coverage = region === saved?.region ? saved.coverage : undefined
+    const save = prepareSave({ ...target, region, profile, history, sourceDigest, coverage, ...(needsReview && { needsReview }) })
     // Publish the reference only after the immutable entry can be read back.
     // A refused compare-and-swap cannot corrupt another target's source.
     if (!ctx.store.get(cache)) {
@@ -158,13 +168,22 @@ export function openTarget(ctx: StorageContext, target: Target, creating: boolea
     return publish({ ...target, version: 3, region, profile, source, history: saved?.history ?? {}, held: {} }, true)
   }
 
-  function prepareObservation(history: SyncBaseline['history']) {
+  const observations = saved?.coverage ?? []
+  if (!validObservations(observations, revision)) throw new Error('Invalid failover history')
+
+  function prepareObservation(history: SyncBaseline['history'], chains?: Observation['chains']) {
     if (!saved) throw new Error('Missing native target')
-    if (!saved.needsReview && canonical(history) === canonical(saved.history)) return unchanged
+    // The host exposes state revisions, not run IDs. Identical consecutive
+    // observations collapse to one and retire any pre-loss observation.
+    const last = observations[0]
+    const coverage = !chains ? undefined : last && canonical(last.chains) === canonical(chains)
+      ? [last] : [{ revision: revision + 1, chains }, ...observations.slice(0, 1)]
+    if (!saved.needsReview && canonical(history) === canonical(saved.history) &&
+        canonical(coverage) === canonical(saved.coverage)) return unchanged
     if (!validHistory(history)) throw new Error('Cannot confirm service identities for this profile')
     const { needsReview, ...confirmed } = saved
-    return prepareSave({ ...confirmed, history })
+    return prepareSave({ ...confirmed, history, coverage }, true)
   }
-  return { load, install, saveProfile, replaceSource, prepareObservation, revision, unchanged, writer,
+  return { load, install, saveProfile, replaceSource, prepareObservation, observations, revision, unchanged, writer,
     needsReview: saved?.needsReview === true }
 }

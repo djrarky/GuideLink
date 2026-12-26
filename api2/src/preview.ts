@@ -1,6 +1,6 @@
 import type { Baseline, Context, Feed, Group, Groups, GuideRow, Preferences, SyncBaseline, Topology } from './contracts.ts'
 import { nativeCheck, placementConflict } from './services.ts'
-import { decide, summarize } from './decisions.ts'
+import { decide, nativeHolds, summarize } from './decisions.ts'
 import { verify } from './identity.ts'
 import { regionalFeeds } from './regional.ts'
 import { SkySource } from './sky.ts'
@@ -69,18 +69,7 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
       preferences.deactivate_failovers !== true)
     throw new Error('Missing or unsupported merge preferences')
 
-  if (planLive && pack.version === 3) {
-    // Only the editor can grant recovery. The PHP baseline is historical
-    // evidence and must never recreate a hold the user has taken back.
-    const owned: SyncBaseline['held'] = {}
-    for (const f of feeds) {
-      if (typeof f.held_by_this_plugin !== 'boolean' ||
-          (f.held_by_this_plugin && (f.can_merge !== false || f.enabled !== false)))
-        throw new Error('Missing or inconsistent live hold ownership')
-      if (f.held_by_this_plugin) owned[f.id] = true
-    }
-    pack = { ...pack, held: owned }
-  }
+  if (planLive && pack.version === 3) pack = { ...pack, held: nativeHolds(feeds) }
   const sync = pack.version === 3 ? decide(pack, guide, feeds, hostGroups) : undefined
   const lineup = sync?.lineup ?? new SkySource(pack.source).channelsForRegion(pack.region, guide)
   const held = new Set(pack.version === 2 ? pack.held : Object.keys(pack.held).map(Number))

@@ -255,3 +255,15 @@ test('a failed region download leaves state empty and enforces the shared reques
   assert.equal(f.requests.length, 1)
   assert.equal(f.storage.revision, 0)
 })
+
+test('Check Channels works on a new native profile before first sync and leaves review pending', () => {
+  const f = setup()
+  f.create()
+  const before = structuredClone(f.storage)
+  const report = f.run('check_channels')
+  assert.equal(report.failover.primaries, 1)
+  assert.deepEqual(report.failover.baseline_revisions, [])
+  assert.equal(f.requests.length, 1)
+  assert.deepEqual(f.storage, before)
+  assert.equal(f.view().needs_review, true)
+})

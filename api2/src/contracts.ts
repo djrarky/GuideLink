@@ -39,6 +39,7 @@ export interface Feed {
   catchup: string | null
   health: {
     live: boolean | null
+    probed_at: string | null
     video: { width: number | null, height: number | null } | null
   }
   failover_ids: number[]

@@ -302,6 +302,44 @@ state write during import may leave an unreferenced cache entry. Retrying
 the same import reuses it. If a sync reports a failed history write, inspect
 the committed services and preview again.
 
+## Check Channels
+
+Run **Check Channels** in the sync package with the saved playlist, guide
+and Sky region. A newly created profile works before the first sync.
+The action reads the last good lineup, the guide and the saved live links.
+It checks the inputs twice and stops if they change or an import or scrubber
+is active. It never refreshes the source, requests a stream, queues a probe,
+plans a merge, changes a hold or advances a baseline.
+
+* **Availability** counts all live feeds. Disabled feeds with an enabled
+  fallback have their own count. Attached backups and current GuideLink
+  holds are excluded from the unexplained count. A manual disable can
+  still appear there. Review it before making any change.
+* **Source coverage** uses the same scope, aliases and regional matching as
+  sync. One covered Sky number counts once, however many feeds match.
+  Source gaps distinguish missing matches, review candidates and services
+  with only disabled feeds.
+* **Failover** counts hidden backups in playback order, counts shared
+  streams once for health and distinguishes failed, unchecked, stale and
+  missing measurements. The age defaults to 30 days. Enter 0 to skip age
+  checks while still reporting missing measurements. The editor exposes
+  the latest scrubber result. Historical disablement logs are unavailable,
+  so the report marks this limitation and omits the two log-only counters.
+* Enter an optional **Sky number** to see the matching feed IDs, saved
+  primary and ordered backup IDs, health findings and candidate reasons.
+  Totals cover the whole playlist. Each list shows its total and up to 120
+  items, with up to five chains for a single number. The editor saves run
+  results in its log, so the report omits provider labels and URLs.
+
+A successful applied sync records compact service and membership evidence
+in the same state update as identity history. Check Channels compares up
+to two consecutive observations for the same playlist, guide and region.
+Identical observations collapse to one. The reference is a plugin state
+revision because the editor does not expose the run ID to the plugin.
+A promoted backup can still identify its former service. A changed Sky
+service ID or XMLTV ID breaks that comparison. The first report distinguishes
+a missing baseline from an observed loss.
+
 ## Refresh TV Channel Lists
 
 After creating or importing the profile, run **Refresh TV Channel Lists** for the existing

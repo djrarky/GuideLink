@@ -61,7 +61,7 @@ export function readGroups(ctx: Context, playlist_id: number) {
   })
 }
 
-function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline) {
+export function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline) {
   const playlist = idlePlaylist(ctx, playlist_id)
   const { guide, generation } = readGuide(ctx, epg_id)
   const groups = version === 3 ? readGroups(ctx, playlist_id) : []

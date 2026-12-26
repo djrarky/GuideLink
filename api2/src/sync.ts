@@ -1,6 +1,8 @@
-import type { Context, LivePlan, Selection, ServicePlan, Target } from './contracts.ts'
+import type { Context, Feed, LivePlan, Selection, ServicePlan, Target } from './contracts.ts'
 import { digest } from './decisions.ts'
 import { fromFile, targetOf } from './baseline.ts'
+import { checkChannels } from './check.ts'
+import { plannedChains } from './failover-history.ts'
 import { nextHistory, validHistory } from './history.ts'
 import { openTarget } from './storage.ts'
 import { profileAction } from './profile.ts'
@@ -12,6 +14,7 @@ import { checkGeneration, prepare, readGroups, readGuide } from './plugin.ts'
 interface SyncContext extends RefreshContext {
   trigger: string
   channels: Context['channels'] & {
+    get(id: number, options: { with: ['health'] }): Feed | null
     get(id: number, options: { with: ['holds', 'revision'] }): MetadataFeed | null
     updateMany(rows: GuardedPatch[]): { updated: number, dry_run: boolean }
     applyLive(selection: Selection, revision: string): LivePlan
@@ -96,6 +99,7 @@ export function runAction(action: string, payload: Target & Record<string, unkno
     return scheduled(ctx, payload, (target, mode) => execute(ctx, target, mode, true))
 
   if (ctx.trigger === 'manual') {
+    if (action === 'check_channels' && ctx.dryRun === true) return checkChannels(ctx, payload)
     if (action === 'load_regions' && ctx.dryRun === false) return loadRegions(ctx)
     if ((action === 'create_profile' || action === 'view_profile' || action === 'edit_profile') &&
         ctx.dryRun === (action === 'view_profile')) return profileAction(ctx, action, payload)
@@ -179,7 +183,8 @@ function execute(ctx: SyncContext, target: Target, mode: Mode, automatic: boolea
   if (!automatic && approved !== approval)
     return ctx.failure('The approved plan changed. Preview again before syncing.')
   state.unchanged()
-  const finish = state.prepareObservation(history)
+  const chains = history === pack.history ? undefined : plannedChains(input.guide, input.feeds, plans)
+  const finish = state.prepareObservation(history, chains)
   // Check revision support before committing a live selection. Applying
   // the selection can change these rows, so never reuse these revisions.
   if (pending.length && patches.length) verify(readChannel, 'review')

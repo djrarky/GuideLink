@@ -15,7 +15,7 @@ export function fixture() {
     playlist_id: payload.playlist_id, is_vod: false, channel: 310, stream_id_custom: '310.uk', fingerprint: String(id).repeat(64),
     sort: id === 2 ? '310.0000' : '310.0001', epg_channel_id: g.id,
     enabled: id === 2, can_merge: true, failover_ids: id === 2 ? [3, 1] : [],
-    catchup: '1', health: { live: true, video: { width: 1280, height: 720 } },
+    catchup: '1', health: { live: true, probed_at: null, video: { width: 1280, height: 720 } },
   }))
   const prefs = { prefer_catchup_as_primary: true, check_resolution: true, deactivate_failovers: true }
   const pack = {

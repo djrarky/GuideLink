@@ -79,9 +79,17 @@ function score(q: Variant, c: Candidate, t: Thresholds) {
   if (best >= t.fuzzy_threshold) return { order, score: best, query: q.key, key: c.key, source: c.source }
 }
 
-export function compatible(query: string, canonical: string, id: string, t: Thresholds) {
+// Keep diagnostic evidence separate from the matching decision. The query
+// is already normalized, so a quality label cannot become a service number.
+function markerConflict(query: string, canonical: string, id: string) {
   const a = markers(query), b = markers(canonical)
-  if (a.shifts !== b.shifts || (a.numbers !== b.numbers && !samePrimary(query, canonical, id))) return false
+  if (a.shifts !== b.shifts) return 'timeshift'
+  if (a.numbers !== b.numbers && !samePrimary(query, canonical, id))
+    return /\p{Nd}/u.test(query.replace(/\+\p{Nd}*/gu, '')) ? 'numbered_service_conflict' : 'missing_service_number'
+}
+
+export function compatible(query: string, canonical: string, id: string, t: Thresholds) {
+  if (markerConflict(query, canonical, id)) return false
   const q = words(query), s = words(canonical)
   const left = q.filter(w => !s.includes(w)), right = s.filter(w => !q.includes(w))
   if (!left.length || !right.length) return true
@@ -133,5 +141,5 @@ export function fuzzy(keys: string[], candidates: Candidate[], canonical: Map<nu
   const confident = best.score >= t.min_auto_score &&
     (margin >= t.min_auto_margin || !!runner && distinctSibling(best, runner, canonical)) &&
     compatible(best.query, canonical.get(best.source.number)!, id, t)
-  return { ...best, confident }
+  return { ...best, confident, conflict: markerConflict(best.query, canonical.get(best.source.number)!, id) }
 }
