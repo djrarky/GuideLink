@@ -322,9 +322,16 @@ plans a merge, changes a hold or advances a baseline.
 * **Failover** counts hidden backups in playback order, counts shared
   streams once for health and distinguishes failed, unchecked, stale and
   missing measurements. The age defaults to 30 days. Enter 0 to skip age
-  checks while still reporting missing measurements. The editor exposes
-  the latest scrubber result. Historical disablement logs are unavailable,
-  so the report marks this limitation and omits the two log-only counters.
+  checks while still reporting missing measurements.
+* **Include retained scrubber failures** defaults to Yes. The editor returns
+  one flag per feed for failures still in this playlist's logs. A later
+  successful check can coexist with a historical failure. The flag does
+  not establish why someone disabled a feed. Enabled feeds and enabled
+  fallbacks take precedence. Otherwise a flagged disabled feed counts as
+  `scrubber_disabled_no_fallback` in availability. Only confirmed matches
+  count toward this category in source coverage. Selecting **No** skips the lookup and
+  leaves both counters at zero. An older editor that rejects the option
+  reports `scrubber_history: unavailable` and omits both counters.
 * Enter an optional **Sky number** to see the matching feed IDs, saved
   primary and ordered backup IDs, health findings and candidate reasons.
   Totals cover the whole playlist. Each list shows its total and up to 120

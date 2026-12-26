@@ -36,6 +36,7 @@ export interface Feed {
   enabled: boolean
   can_merge: boolean | null
   held_by_this_plugin?: boolean
+  failed_in_retained_logs?: boolean
   catchup: string | null
   health: {
     live: boolean | null
@@ -168,7 +169,10 @@ export interface Context {
   groups: { list(filter: PageOptions & { playlist_id: number, is_vod: false }): Group[] }
   channels: {
     planLive?(selection: Selection): LivePlan
-    list(filter: PageOptions & { playlist_id: number, is_vod: false, with: ['health', 'failovers'] | ['health', 'failovers', 'holds'] }): Feed[]
+    list(filter: PageOptions & {
+      playlist_id: number, is_vod: false
+      with: ['health', 'failovers'] | ['health', 'failovers', 'holds', 'scrubber_history'?]
+    }): Feed[]
   }
   heartbeat(progress: number, message: string): void
   success(summary: string, data: unknown): unknown

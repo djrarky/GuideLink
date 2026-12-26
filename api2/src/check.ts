@@ -19,8 +19,27 @@ function number(value: unknown, min: number, max: number) {
   return n
 }
 
-function inventory(ctx: CheckContext, pack: SyncBaseline) {
-  const input = snapshot(ctx, pack)
+type History = 'included' | 'disabled' | 'unavailable'
+
+function inventory(ctx: CheckContext, pack: SyncBaseline, mode: History | 'auto') {
+  let history: History = mode === 'auto' ? 'included' : mode
+  const input = snapshot(ctx, pack, filter => {
+    if (history !== 'included') return ctx.channels.list(filter)
+    // Only the initial page may negotiate support. A failed or incomplete
+    // recheck must never turn an existing failure into a clean result.
+    let page: Feed[]
+    try {
+      page = ctx.channels.list({ ...filter, with: ['health', 'failovers', 'holds', 'scrubber_history'] })
+    } catch (error) {
+      if (mode !== 'auto' || filter.after_id !== 0 || !(error instanceof Error) ||
+          error.message !== `Channels can't be read with "scrubber_history".`) throw error
+      history = 'unavailable'
+      return ctx.channels.list(filter)
+    }
+    if (page.some(f => typeof f.failed_in_retained_logs !== 'boolean'))
+      throw new Error('Incomplete scrubber history')
+    return page
+  })
   // The editor also allows a backup from another playlist owned by this
   // user. Only request linked IDs absent from the selected playlist.
   const known = new Set(input.feeds.map(f => f.id))
@@ -38,7 +57,7 @@ function inventory(ctx: CheckContext, pack: SyncBaseline) {
       external.push(backup)
     }
   }
-  return { ...input, external }
+  return { ...input, external, history }
 }
 
 function attachments(feeds: Feed[], external: Feed[]): Attachments {
@@ -83,20 +102,28 @@ export function checkChannels(ctx: CheckContext, payload: Target & Record<string
   const pack = validate(state.load(), target)
   if (pack.version !== 3) throw new Error('Check Channels needs a native profile')
   ctx.heartbeat(10, 'Reading saved channels and backup links')
-  const input = inventory(ctx, pack)
+  const logs = payload.include_scrubber_logs ?? 'yes'
+  if (logs !== 'yes' && logs !== 'no') throw new Error('Invalid scrubber history option')
+  const input = inventory(ctx, pack, logs === 'yes' ? 'auto' : 'disabled')
   const { feeds, guide, groups, external } = input
   ctx.heartbeat(35, 'Checking availability against the cached Sky lineup')
   const matches = matchPlaylist({ ...pack, held: nativeHolds(feeds) }, guide, feeds, groups)
   const attached = attachments(feeds, external)
-  const coverage = sourceCoverage(feeds, attached, matches)
+  const flagged = new Set(input.history === 'included' ? feeds.filter(f => f.failed_in_retained_logs).map(f => f.id) : [])
+  const coverage = sourceCoverage(feeds, attached, matches, flagged)
   const report = failovers(feeds, attached, coverage.reviews, guide, state.observations, days, Date.now())
-  const live = availability(feeds, attached, report.backups)
+  const live = availability(feeds, attached, report.backups, flagged)
 
   ctx.heartbeat(80, 'Checking for concurrent changes')
-  if (JSON.stringify(input) !== JSON.stringify(inventory(ctx, pack)) ||
+  if (JSON.stringify(input) !== JSON.stringify(inventory(ctx, pack, input.history)) ||
       JSON.stringify(pack) !== JSON.stringify(state.load()))
     throw new Error('Inputs changed during Check Channels. Retry when idle.')
 
+  const known = input.history !== 'unavailable'
+  function totals<T extends { scrubber_disabled_no_fallback: number }>(summary: T) {
+    const { scrubber_disabled_no_fallback, ...rest } = summary
+    return known ? summary : rest
+  }
   const gaps = [...coverage.sources.values()].filter(row => row.status !== 'enabled_coverage')
     .sort((a, b) => a.number - b.number)
   const reasons = new Map<string, (number | null)[]>()
@@ -117,20 +144,26 @@ export function checkChannels(ctx: CheckContext, payload: Target & Record<string
   }
   const source = slot && coverage.sources.get(slot)
   const f = report.summary
+  const history = input.history === 'included'
+    ? live.summary.scrubber_disabled_no_fallback + ' disabled with a recorded scrubber failure and no enabled fallback. '
+    : 'Scrubber history ' + input.history + '. '
   const baseline = f.baseline_revisions.length ? f.lost_last_backup + ' lost their last backup.' : 'No sync baseline yet.'
   const failed = f.failed_backups + (f.failed_backups === 1 ? ' failed backup' : ' failed backups')
   return ctx.success(live.summary.enabled + ' enabled, ' + live.summary.disabled + ' disabled. ' +
-    coverage.summary.enabled_coverage + '/' + coverage.summary.source_total + ' Sky slots covered. ' +
+    history + coverage.summary.enabled_coverage + '/' + coverage.summary.source_total + ' Sky slots covered. ' +
     f.without_backup + ' without backups, ' + failed + ', ' + f.stale_measurements + ' stale and ' +
     f.missing_measurements + ' missing measurements. ' + baseline, {
-    ...target, availability: live.summary, source_coverage: coverage.summary, failover: f,
-    scrubber_history: 'unavailable', unexplained: sample(live.unexplained),
+    ...target, availability: totals(live.summary), source_coverage: totals(coverage.summary), failover: f,
+    scrubber_history: input.history, unexplained: sample(live.unexplained),
     source_gaps: sample(gaps.map(({ number, status }) => ({ number, status }))),
     recommendations: Object.fromEntries([...reasons].map(([reason, numbers]) => [reason, sample(numbers)])),
     backup_candidates: sample([...report.uncovered].flatMap(candidates)),
     ...(slot && { channel: {
       number: slot, status: source ? source.status : 'outside_lineup', chains: sample(details, 5),
-      matches: sample(source ? source.confirmed.map(id => ({ id, status: live.statuses.get(id) })) : []),
+      ...(known && source && { scrubber_matches: source.scrubber_matches }),
+      matches: sample(source ? source.confirmed.map(id => ({
+        id, status: live.statuses.get(id), ...(known && { scrubber_flagged: flagged.has(id) }),
+      })) : []),
       review: sample(source ? candidates(source) : []),
     } }),
   })

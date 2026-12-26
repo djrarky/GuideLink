@@ -61,12 +61,13 @@ export function readGroups(ctx: Context, playlist_id: number) {
   })
 }
 
-export function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline) {
+export function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline,
+  list: Context['channels']['list'] = filter => ctx.channels.list(filter)) {
   const playlist = idlePlaylist(ctx, playlist_id)
   const { guide, generation } = readGuide(ctx, epg_id)
   const groups = version === 3 ? readGroups(ctx, playlist_id) : []
   const feeds = readPages<Feed>(after_id => {
-    const page = ctx.channels.list({
+    const page = list({
       playlist_id, is_vod: false, after_id, limit: 500,
       with: NATIVE_PLAN && version === 3 ? ['health', 'failovers', 'holds'] : ['health', 'failovers'],
     })

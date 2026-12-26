@@ -252,3 +252,79 @@ test('damaged or out-of-order observations cannot be used to claim a loss', () =
   last.chains[2].backups = [1, 1]
   assert.throws(f.check, /failover history/)
 })
+
+test('retained failures are independent of current health, visibility and holds', () => {
+  const { ctx, feeds, check } = fixture()
+  ctx.failed = new Set([1, 2])
+  ctx.success = (summary, data) => ({ ...data, summary })
+  const current = check({ channel_number: 310 })
+  assert.match(current.summary, /1 disabled with a recorded scrubber failure/)
+  assert.equal(current.scrubber_history, 'included')
+  assert.equal(current.availability.scrubber_disabled_no_fallback, 1)
+  assert.equal(current.source_coverage.enabled_coverage, 1)
+  assert.equal(current.channel.scrubber_matches, 2)
+  assert.equal(current.channel.matches.items.find(f => f.id === 2).scrubber_flagged, true)
+  assert.equal(current.failover.failed_primaries + current.failover.failed_backups, 0)
+  for (const feed of feeds) feed.enabled = false
+  Object.assign(feeds[0], { can_merge: false, held_by_this_plugin: true })
+  const disabled = check()
+  assert.equal(disabled.availability.scrubber_disabled_no_fallback, 2)
+  assert.equal(disabled.source_coverage.scrubber_disabled_no_fallback, 1)
+  assert.deepEqual(disabled.unexplained.items, [3])
+  feeds[1].failover_ids = [9]
+  ctx.channels.get = id => ({ ...feeds[0], id, playlist_id: 77, enabled: true })
+  const fallback = check()
+  assert.equal(fallback.availability.scrubber_disabled_no_fallback, 1)
+  assert.equal(fallback.availability.primary_disabled_with_enabled_fallback, 1)
+  assert.equal(fallback.source_coverage.disabled_only_with_enabled_fallback, 1)
+  assert.equal(fallback.source_coverage.scrubber_disabled_no_fallback, 0)
+})
+
+test('opting out skips history, and unsupported editors negotiate once without claiming zero failures', () => {
+  const { ctx, check, preview } = fixture()
+  const list = ctx.channels.list
+  let attempts = 0
+  ctx.channels.list = filter => {
+    if (filter.with.includes('scrubber_history')) {
+      attempts++
+      throw new Error(`Channels can't be read with "scrubber_history".`)
+    }
+    return list(filter)
+  }
+  preview()
+  assert.throws(() => check({ include_scrubber_logs: 'maybe' }), /history option/)
+  const off = check({ include_scrubber_logs: 'no' })
+  assert.equal(attempts, 0)
+  assert.equal(off.scrubber_history, 'disabled')
+  assert.equal(off.availability.scrubber_disabled_no_fallback, 0)
+  const legacy = check({ channel_number: 310 })
+  assert.equal(attempts, 1)
+  assert.equal(legacy.scrubber_history, 'unavailable')
+  assert.equal('scrubber_disabled_no_fallback' in legacy.availability, false)
+  assert.equal('scrubber_disabled_no_fallback' in legacy.source_coverage, false)
+  assert.equal('scrubber_matches' in legacy.channel, false)
+  assert.deepEqual(legacy.failover, off.failover)
+})
+
+test('partial history, changed flags and failed reads abort without a downgrade', () => {
+  for (const failure of ['missing', 'changed', 'later page', 'recheck', 'database']) {
+    const { ctx, check, storage } = fixture()
+    const list = ctx.channels.list
+    let recheck = false
+    ctx.heartbeat = progress => {
+      if (progress !== 80) return
+      recheck = true
+      if (failure === 'changed') ctx.failed = new Set([2])
+    }
+    ctx.channels.list = filter => {
+      if (failure === 'database') throw new Error('Query failed')
+      if ((failure === 'later page' && filter.after_id) || (failure === 'recheck' && recheck))
+        throw new Error(`Channels can't be read with "scrubber_history".`)
+      const page = list(filter)
+      if (failure === 'missing' && filter.after_id === 1) delete page[0].failed_in_retained_logs
+      return page
+    }
+    assert.throws(check, /Incomplete scrubber history|Inputs changed|can't be read|Query failed/)
+    assert.equal(storage.revision, 1)
+  }
+})

@@ -60,6 +60,8 @@ for (const variant of ['stock', 'native', 'sync']) {
     manifest.actions.push({
       id: 'check_channels', label: 'Check Channels', dry_run: true,
       fields: [...manifest.actions[0].fields,
+        { id: 'include_scrubber_logs', type: 'select', label: 'Include retained scrubber failures',
+          default: 'yes', options: { yes: 'Yes', no: 'No' } },
         { id: 'max_age_days', type: 'number', label: 'Measurement age in days (0 disables age checks)', default: 30 },
         { id: 'channel_number', type: 'number', label: 'Show details for Sky number (optional)' }],
     })

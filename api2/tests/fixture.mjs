@@ -45,8 +45,13 @@ export function fixture() {
     channels: { list: p => {
       assert.equal(p.playlist_id, payload.playlist_id)
       assert.equal(p.is_vod, false)
-      assert.deepEqual(p.with, ctx.expectedExtras ?? ['health', 'failovers'])
-      return structuredClone(page(feeds, p.after_id))
+      const extras = ctx.expectedExtras ?? ['health', 'failovers']
+      const rows = structuredClone(page(feeds, p.after_id))
+      if (p.with.includes('scrubber_history')) {
+        assert.deepEqual(p.with, [...extras, 'scrubber_history'])
+        for (const row of rows) row.failed_in_retained_logs = ctx.failed?.has(row.id) ?? false
+      } else assert.deepEqual(p.with, extras)
+      return rows
     } },
     epgs: { channels: (id, p) => ({ id, processing: false, channels: structuredClone(page(guide, p.after_id)) }) },
     success: (_, data) => data,
