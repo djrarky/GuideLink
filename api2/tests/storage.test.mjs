@@ -193,3 +193,23 @@ test('approved seasonal labels advance ownership after the editor confirms the b
   f.feeds[0].title = f.feeds[0].name = 'Unrelated Network'
   assert.throws(() => f.sync(again.approval), /changed|missing services/)
 })
+
+test('a partial guide cannot confirm a profile edit or authorize scheduled writes', () => {
+  const f = editor()
+  f.sync(f.preview().approval)
+  runAction('edit_profile', { ...payload, revision: f.storage.revision, profile_name: 'Edited' }, f.ctx)
+  const pending = structuredClone(f.storage)
+  const icon = f.g.icon
+  f.g.icon = null
+  assert.throws(f.preview, /identities/)
+  f.ctx.trigger = 'schedule'
+  f.ctx.dryRun = false
+  f.ctx.settings = { schedule_enabled: true, schedule_mode: 'apply', schedule_playlist_id: payload.playlist_id,
+    schedule_epg_id: payload.epg_id, schedule_region: payload.region }
+  assert.throws(() => runAction('scheduled_sync', { source: 'schedule' }, f.ctx), /reviewed sync/)
+  assert.deepEqual(f.storage, pending)
+  f.ctx.trigger = 'manual'
+  f.g.icon = icon
+  f.sync(f.preview().approval)
+  assert.equal(target(f).needsReview, undefined)
+})

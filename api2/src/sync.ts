@@ -51,7 +51,9 @@ interface Commit {
   finish(): void
 }
 
-function apply(ctx: SyncContext, pending: ServicePlan[], commit: Commit, overview?: object) {
+const historyNotice = '. Incomplete Sky identities. Service and failover history unchanged'
+
+function apply(ctx: SyncContext, pending: ServicePlan[], commit: Commit, overview: { history_deferred?: boolean }) {
   const applied: number[] = []
   let rows = 0
   for (const { selection, plan } of pending) {
@@ -88,7 +90,7 @@ function apply(ctx: SyncContext, pending: ServicePlan[], commit: Commit, overvie
     return ctx.failure('Live selections completed but service history was not confirmed. Preview again.', { applied, rows })
   }
   return ctx.success(count(applied.length, 'service') + ' applied, ' + count(rows, 'channel record') + ' updated' +
-    (updated ? ', metadata updated on ' + count(updated, 'stream') : ''),
+    (updated ? ', metadata updated on ' + count(updated, 'stream') : '') + (overview.history_deferred ? historyNotice : ''),
     { ...overview, applied, rows, ...(updated && { metadata_updates: updated }), link_updates: pending.filter(p => p.plan.links_changed).length })
 }
 
@@ -146,25 +148,28 @@ function execute(ctx: SyncContext, target: Target, mode: Mode, automatic: boolea
 
   const { patches, report: metadata, verify } = planMetadata(pack, lineup, input.feeds, input.groups, input.guide, plans)
   const readChannel = (id: number) => ctx.channels.get(id, { with: ['holds', 'revision'] })
-  const history = nextHistory(pack, input.guide, input.feeds, report.names, plans, patches)
-  if (patches.length && history === pack.history)
-    return ctx.failure('Cannot verify metadata ownership with the current guide. Preview again after checking identities.')
+  const observation = nextHistory(pack, input.guide, input.feeds, report.names, plans, patches)
+  const deferredHistory = observation.status === 'deferred'
+  if (deferredHistory && (patches.length || state.needsReview || state.switchingTarget))
+    return ctx.failure('Cannot confirm metadata or profile changes. Check Sky identities and preview again.')
 
   // Bind the review to all decisions and revisions, even unchanged services.
   // Native revisions cover channel inputs, holds, links, owner and ranking.
   const approval = automatic ? undefined : digest([ctx.user!.id, target, state.revision, generation, report.sync.digest,
     report.native, plans, metadata, patches, input.groups, input.guide.map(g => [g.id, g.channel_id, g.icon])])
   const pending = plans.filter(({ plan }) => plan.changed.length || plan.links_changed)
-  const overview = automatic ? {
-    ...target, mode, blocked: report.native.blocked.length, preserved_slots: metadata.preserved_slots.length,
-    review: report.review,
-  } : undefined
+  const overview = {
+    ...(automatic && { ...target, mode, blocked: report.native.blocked.length,
+      preserved_slots: metadata.preserved_slots.length, review: report.review }),
+    ...(deferredHistory && { history_deferred: true }),
+  }
   if (mode === 'preview') {
+    const notice = deferredHistory ? historyNotice : ''
     if (automatic) {
       // The scheduler has no host dry-run flag. Planning only: even a
       // validation call to updateMany here would be a real database write.
       return ctx.success(summary + ', ' + count(pending.length, 'pending service') + ', ' +
-        count(patches.length, 'metadata update') + ' (preview only)', {
+        count(patches.length, 'metadata update') + ' (preview only)' + notice, {
         ...overview, services: pending.length, metadata_updates: patches.length,
       })
     }
@@ -177,14 +182,16 @@ function execute(ctx: SyncContext, target: Target, mode: Mode, automatic: boolea
     const deferred = report.sync.quarantine.planned - holds - releases
     const channel_updates = pending.reduce((n, p) => n + p.plan.changed.length, 0)
     return ctx.success(summary + ', ' + count(pending.length, 'service') + ' to apply, ' +
-      count(patches.length, 'metadata update') + ', ' + count(deferred, 'deferred hold action') + '. Approval ' + approval,
-      { ...report, metadata, state_revision: state.revision, approval, services, channel_updates, holds, releases, deferred })
+      count(patches.length, 'metadata update') + ', ' + count(deferred, 'deferred hold action') + notice + '. Approval ' + approval,
+      { ...report, ...overview, metadata, state_revision: state.revision, approval, services, channel_updates, holds, releases, deferred })
   }
   if (!automatic && approved !== approval)
     return ctx.failure('The approved plan changed. Preview again before syncing.')
   state.unchanged()
-  const chains = history === pack.history ? undefined : plannedChains(input.guide, input.feeds, plans)
-  const finish = state.prepareObservation(history, chains)
+  // A partial guide cannot replace the last verified failover baseline.
+  const finish = observation.status === 'verified'
+    ? state.prepareObservation(observation.history, plannedChains(input.guide, input.feeds, plans))
+    : state.unchanged
   // Check revision support before committing a live selection. Applying
   // the selection can change these rows, so never reuse these revisions.
   if (pending.length && patches.length) verify(readChannel, 'review')

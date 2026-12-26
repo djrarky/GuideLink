@@ -89,6 +89,10 @@ export function openTarget(ctx: StorageContext, target: Target, creating: boolea
   const saved = targets[id]
   if (creating && saved) throw new Error('This target has already been imported or created')
   if (!creating && !saved) throw new Error('Import this target or create a native profile first')
+  // Switching guides or regions on a playlist requires a verified observation
+  // before we can retire the previous target's failover baseline.
+  const otherCoverage = Object.entries(targets).filter(([other, t]) =>
+    other !== id && t.playlist_id === target.playlist_id && t.coverage)
 
   function unchanged() {
     if (read(ctx).revision !== revision) throw new Error('Native GuideLink state changed. Preview again.')
@@ -112,12 +116,8 @@ export function openTarget(ctx: StorageContext, target: Target, creating: boolea
     if (destination !== id && targets[destination]) throw new Error('That region already has a profile')
     const next: Document = { version: 1, targets: { ...targets, [destination]: data } }
     if (destination !== id) delete next.targets[id]
-    // A different guide or region on this playlist breaks continuity.
     if (observed) {
-      for (const [other, entry] of Object.entries(next.targets)) {
-        if (other !== destination && entry.playlist_id === target.playlist_id && entry.coverage)
-          next.targets[other] = { ...entry, coverage: undefined }
-      }
+      for (const [other, entry] of otherCoverage) next.targets[other] = { ...entry, coverage: undefined }
     }
     sized(next, 4 * 1024 * 1024)
     return () => {
@@ -171,12 +171,12 @@ export function openTarget(ctx: StorageContext, target: Target, creating: boolea
   const observations = saved?.coverage ?? []
   if (!validObservations(observations, revision)) throw new Error('Invalid failover history')
 
-  function prepareObservation(history: SyncBaseline['history'], chains?: Observation['chains']) {
+  function prepareObservation(history: SyncBaseline['history'], chains: Observation['chains']) {
     if (!saved) throw new Error('Missing native target')
     // The host exposes state revisions, not run IDs. Identical consecutive
     // observations collapse to one and retire any pre-loss observation.
     const last = observations[0]
-    const coverage = !chains ? undefined : last && canonical(last.chains) === canonical(chains)
+    const coverage = last && canonical(last.chains) === canonical(chains)
       ? [last] : [{ revision: revision + 1, chains }, ...observations.slice(0, 1)]
     if (!saved.needsReview && canonical(history) === canonical(saved.history) &&
         canonical(coverage) === canonical(saved.coverage)) return unchanged
@@ -185,5 +185,5 @@ export function openTarget(ctx: StorageContext, target: Target, creating: boolea
     return prepareSave({ ...confirmed, history, coverage }, true)
   }
   return { load, install, saveProfile, replaceSource, prepareObservation, observations, revision, unchanged, writer,
-    needsReview: saved?.needsReview === true }
+    needsReview: saved?.needsReview === true, switchingTarget: otherCoverage.length > 0 }
 }

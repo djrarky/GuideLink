@@ -37,6 +37,21 @@ permissions:
   contents: read
 
 jobs:
+  api2:
+    name: CI / GuideLink for m3u-editor 1.x
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: api2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
   contract:
     name: CI / Plugin Contract
     runs-on: ubuntu-24.04

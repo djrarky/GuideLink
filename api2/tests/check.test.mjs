@@ -220,6 +220,13 @@ test('another guide on the same playlist breaks continuity only after successful
     f.ctx.dryRun = true
     return runAction('preview', other, f.ctx)
   }
+  // An unverified switch could change the playlist while leaving the
+  // original guide's baseline attached to it.
+  const before = structuredClone(f.storage)
+  f.g.icon = null
+  assert.throws(review, /identities/)
+  assert.deepEqual(f.storage, before)
+  f.g.icon = logo(31)
   const { approval } = review()
   assert.equal(f.check().failover.baseline_revisions.length, 1)
   f.ctx.dryRun = false
@@ -327,4 +334,43 @@ test('partial history, changed flags and failed reads abort without a downgrade'
     assert.throws(check, /Incomplete scrubber history|Inputs changed|can't be read|Query failed/)
     assert.equal(storage.revision, 1)
   }
+})
+
+test('an unrelated missing Sky ID preserves a verified baseline and a later backup loss', () => {
+  const f = editor(false)
+  f.add(311, 'Another service')
+  f.install()
+  const plan = f.ctx.channels.planLive
+  f.ctx.channels.planLive = selection => ({ ...plan(selection), links_changed: false })
+  f.sync(f.preview().approval)
+  const before = structuredClone(f.storage)
+  const check = () => {
+    f.ctx.dryRun = true
+    return runAction('check_channels', { ...payload, channel_number: 310 }, f.ctx)
+  }
+  const baseline = check().failover.baseline_revisions
+  assert.deepEqual(baseline, [before.revision])
+
+  f.guide[1].icon = null
+  const preview = f.preview()
+  const result = f.sync(preview.approval)
+  assert.deepEqual(f.storage, before)
+  assert.equal(preview.history_deferred, true)
+  assert.equal(result.history_deferred, true)
+  assert.deepEqual(check().failover.baseline_revisions, baseline)
+  assert.equal(f.applied.length, 0)
+
+  const backups = f.feeds[1].failover_ids
+  f.feeds[1].failover_ids = []
+  f.guide[1].icon = logo(311)
+  const restored = check()
+  assert.equal(restored.failover.lost_last_backup, 1)
+  assert.equal(restored.channel.chains.items[0].last_coverage.backup_count, 2)
+  assert.deepEqual(f.storage, before)
+  f.feeds[1].failover_ids = backups
+  const complete = f.preview()
+  assert.equal(complete.history_deferred, undefined)
+  f.sync(complete.approval)
+  assert.equal(check().failover.lost_last_backup, 0)
+  assert.deepEqual(f.storage, before)
 })

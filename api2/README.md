@@ -15,6 +15,9 @@ npm ci --ignore-scripts
 npm test
 ```
 
+The validation workflow runs these commands on Node 24 for pushes and pull
+requests. The tests use synthetic inputs and need no editor or API token.
+
 For read-only comparisons, install **one** of the two preview folders. Both contain the same plugin ID
 (`guidelink-preview`), matching rules and licenses.
 
@@ -294,8 +297,13 @@ selections commit separately. Review those changes and preview again.
   A historical quarantine list in an export never authorizes recovery.
 * `history.ts` prepares observations for reviewed selections. The plugin
   saves changed evidence only after all selected services and metadata
-  checks succeed. Blocked services retain their previous evidence. Incomplete
-  identities or interrupted writes prevent publication of new evidence.
+  checks succeed. Blocked services retain their previous evidence. If a Sky
+  identity is missing or ambiguous, the last verified identities and failover
+  baseline stay intact. Runs on a reviewed profile with no metadata changes
+  report `history_deferred: true`. New or edited profiles, metadata updates
+  and switching away from another guide or region with a saved baseline
+  require a verified guide before approval. Interrupted writes never
+  publish new evidence.
 
 Keep a private backup of the profile state and cache together. A failed
 state write during import may leave an unreferenced cache entry. Retrying
@@ -353,8 +361,11 @@ After creating or importing the profile, run **Refresh TV Channel Lists** for th
 playlist, guide and Sky region. Then run **Preview sync**. Refresh never
 applies live selections. A changed lineup advances the state revision and
 invalidates previous approvals. An identical lineup keeps its revision.
-Previews and reviewed syncs always use the last verified regional lineup,
-even if the download cache has expired.
+Refresh and region selection evaluate dated name reversions using the
+current London day, even when reusing a cached download. This does not
+extend the cache lifetime or renew a credit reservation. Preview, sync,
+scheduled runs and Check Channels use the last published regional lineup
+until you refresh it, even if the download cache expires.
 
 The default method is direct HTTPS. If the provider blocks the editor, the
 run reports the failure. To use Scrape.do, place the token alone in the

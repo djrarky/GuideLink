@@ -50,12 +50,14 @@ function binding(feed: Feed, { selection, plan }: ServicePlan, patch?: Patch, pr
   return { fingerprint: feed.fingerprint, provider_labels: labelDigest(feed), managed }
 }
 
+type HistoryPlan = { status: 'verified', history: SyncBaseline['history'] } | { status: 'deferred' }
+
 // Build a candidate observation in memory. Only a completed sync may publish
 // it. Missing service IDs are not evidence that a channel disappeared.
 export function nextHistory(pack: SyncBaseline, guide: GuideRow[], feeds: Feed[],
-                            names: Record<number, string>, plans: ServicePlan[], patches: Patch[]) {
+                            names: Record<number, string>, plans: ServicePlan[], patches: Patch[]): HistoryPlan {
   const slots = numberedGuide(guide)
-  if (!slots.size || [...slots.values()].some(s => !s.serviceId)) return pack.history
+  if (!slots.size || [...slots.values()].some(s => !s.serviceId)) return { status: 'deferred' }
   const inventory = new Map(feeds.map(c => [c.id, c]))
   const writes = new Map(patches.map(p => [p.id, p]))
   const next = { ...pack.history }
@@ -63,7 +65,7 @@ export function nextHistory(pack: SyncBaseline, guide: GuideRow[], feeds: Feed[]
     const { selection } = service
     const n = selection.channel
     const slot = slots.get(n)
-    if (!slot?.serviceId || slot.stream !== selection.stream_id || !names[n]) return pack.history
+    if (!slot?.serviceId || slot.stream !== selection.stream_id || !names[n]) return { status: 'deferred' }
     const old = pack.history[n]
     const same = old && !old.missing && old.sid === slot.serviceId && old.stream_id === slot.stream
     const confirmed: Identity['confirmed'] = {}
@@ -78,5 +80,5 @@ export function nextHistory(pack: SyncBaseline, guide: GuideRow[], feeds: Feed[]
   }
   // A moved SID must not be present at two positions. Defer an ambiguous
   // observation rather than losing an unselected service's previous evidence.
-  return validHistory(next) ? next : pack.history
+  return validHistory(next) ? { status: 'verified', history: next } : { status: 'deferred' }
 }

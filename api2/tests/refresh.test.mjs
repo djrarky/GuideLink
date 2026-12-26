@@ -257,3 +257,47 @@ test('future reversion hints do not persist as display names after cache expiry'
     Date.now = now
   }
 })
+
+test('a cached reversion follows London midnight without a download or renewed credit reservation', t => {
+  const f = source()
+  const page = f.content(changes)
+  page.content = page.content.replaceAll('12/01/30', '12/07/30')
+    .replace('Example Cinema||Rename||||Next Cinema', 'Winter Cinema||Reversion||||Example Cinema')
+  let now = Date.parse('2030-07-11T22:59:59Z')
+  t.mock.method(Date, 'now', () => now)
+  const first = f.refresh()
+  const old = f.preview()
+  assert.equal(old.names[310], 'Winter Cinema')
+  const snapshot = structuredClone(f.cache.get(shared))
+  const reservation = f.cache.get(attempt)
+
+  now += 1000
+  assert.equal(f.preview().names[310], 'Winter Cinema')
+  const next = f.refresh()
+  assert.equal(next.from_cache, true)
+  assert.equal(next.fetched_at, first.fetched_at)
+  assert.equal(next.requests, 0)
+  assert.equal(next.credits_used, 0)
+  assert.equal(next.revision, first.revision + 1)
+  assert.equal(f.preview().names[310], 'Example Cinema')
+  assert.throws(() => f.sync(old.approval), /plan changed/)
+  assert.equal(f.refresh().changed, false)
+  assert.deepEqual(f.cache.get(shared), snapshot)
+  assert.equal(f.cache.get(attempt), reservation)
+  assert.equal(f.urls.length, 1)
+})
+
+test('regional profile setup evaluates cached changes on the selection date', t => {
+  const f = source()
+  const page = f.content(changes)
+  page.content = page.content.replace('Example Cinema||Rename||||Next Cinema', 'Winter Cinema||Reversion||||Example Cinema')
+  let now = Date.parse('2030-01-11T23:59:59Z')
+  t.mock.method(Date, 'now', () => now)
+  f.refresh()
+  now += 1000
+  const other = { ...payload, region: 3 }
+  runAction('create_profile', other, f.ctx)
+  f.ctx.dryRun = true
+  assert.equal(runAction('preview', other, f.ctx).names[310], 'Example Cinema')
+  assert.equal(f.urls.length, 1)
+})

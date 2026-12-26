@@ -36,8 +36,13 @@ function save(ctx: RefreshContext, key: string, value: unknown, ttl: number) {
     throw new Error('Cache write was not confirmed')
 }
 
-function validatedLineup(snapshot: Snapshot, previous: SyncBaseline, guide: GuideRow[], min: number, drop: number) {
-  const source = new TvChannelLists(snapshot.catalogue).channelsForRegion(previous.region, snapshot.fetched)
+// Cache age follows the download. A dated reversion follows the London
+// day of this explicit refresh or profile selection, even on a cache hit.
+function lineup(snapshot: Snapshot, region: number, now: number) {
+  return new TvChannelLists(snapshot.catalogue).channelsForRegion(region, now)
+}
+
+function validateLineup(source: SyncBaseline['source'], previous: SyncBaseline, guide: GuideRow[], min: number, drop: number) {
   const fields = source.metadata.region_fields
   const before = previous.source.metadata.region_fields
   for (const field of ['bbc_one', 'bbc_two', 'itv', 'itv_plus1', 'ch4', 'ch4_plus1']) {
@@ -50,7 +55,6 @@ function validatedLineup(snapshot: Snapshot, previous: SyncBaseline, guide: Guid
       tooSmall(matches(source.entries), matches(previous.source.entries)))
     throw new Error('Lineup reduction exceeds the configured threshold')
   new SkySource(source).channelsForRegion(previous.region, guide, previous.profile)
-  return source
 }
 
 function cacheDays(ctx: RefreshContext) {
@@ -68,8 +72,7 @@ function cached(ctx: RefreshContext, days: number, now: number): Snapshot | null
 
 // Only Load Sky regions and an explicit refresh may spend a request.
 // Neither action publishes a new catalogue until it passes its own checks.
-function catalogue(ctx: RefreshContext, days: number, usage: Usage): Snapshot | string {
-  const now = Date.now()
+function catalogue(ctx: RefreshContext, days: number, usage: Usage, now: number): Snapshot | string {
   const existing = cached(ctx, days, now)
   if (existing !== null) return existing
   // A blocked direct request never initiates a paid fallback. An operator
@@ -101,7 +104,7 @@ export function loadRegions(ctx: RefreshContext) {
   lockWriter(ctx)
   const days = cacheDays(ctx)
   const usage: Usage = { requests: 0, credits_used: 0 }
-  const snapshot = catalogue(ctx, days, usage)
+  const snapshot = catalogue(ctx, days, usage, Date.now())
   if (typeof snapshot === 'string') return ctx.failure('TV Channel Lists ' + snapshot + '. No automatic retry.', usage)
   const regions = Object.values(snapshot.catalogue.regions).sort((a, b) => a.num - b.num)
     .map(({ num, name, country }) => ({ number: num, name, country }))
@@ -114,10 +117,11 @@ export function loadRegions(ctx: RefreshContext) {
 
 // A profile save must never trigger a network request, even on a cache miss.
 export function regionalSource(ctx: RefreshContext, region: number, guide: GuideRow[]) {
-  const snapshot = cached(ctx, cacheDays(ctx), Date.now())
+  const now = Date.now()
+  const snapshot = cached(ctx, cacheDays(ctx), now)
   if (typeof snapshot === 'string') throw new Error('Sky ' + snapshot)
   if (!snapshot) throw new Error('Run Load Sky regions before selecting a new region')
-  const source = new TvChannelLists(snapshot.catalogue).channelsForRegion(region, snapshot.fetched)
+  const source = lineup(snapshot, region, now)
   const slots = numberedGuide(guide)
   const min = option(ctx.settings?.min_channels, 100, 1, 999)
   if (source.entries.length < min || !slots.size ||
@@ -140,13 +144,15 @@ export function refresh(ctx: RefreshContext, target: Target, state: ReturnType<t
   const usage: Usage = { requests: 0, credits_used: 0 }
   const failure = (reason: string) => ctx.failure('TV Channel Lists ' + reason +
     '. Keeping the last verified lineup. No automatic retry.', { ...usage, region: target.region, stale_fallback: true })
-  const snapshot = catalogue(ctx, days, usage)
+  const now = Date.now()
+  const snapshot = catalogue(ctx, days, usage, now)
   if (typeof snapshot === 'string') return failure(snapshot)
 
   ctx.heartbeat(75, 'Validating the regional lineup')
   let source: typeof previous.source
   try {
-    source = validatedLineup(snapshot, previous, guide.guide, min, drop)
+    source = lineup(snapshot, target.region, now)
+    validateLineup(source, previous, guide.guide, min, drop)
   } catch {
     return failure('lineup failed regional, size or guide checks')
   }

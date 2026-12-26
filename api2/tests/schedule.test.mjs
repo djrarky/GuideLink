@@ -109,6 +109,37 @@ test('scheduled apply preserves an edited title, updates only the managed name a
   assert.equal(f.batches.length, 1)
 })
 
+test('a partial guide stops scheduled metadata changes before any writes', () => {
+  const f = setup()
+  const before = structuredClone(f.storage)
+  f.add(311, 'Another service')
+  f.guide[1].icon = null
+  assert.throws(f.run, /identities/)
+  assert.deepEqual(f.applied, [])
+  assert.deepEqual(f.batches, [])
+  assert.deepEqual(f.storage, before)
+})
+
+test('scheduled runs report deferred history and still check the final state revision', () => {
+  const f = setup()
+  const plan = f.ctx.channels.planLive
+  f.ctx.channels.planLive = s => ({ ...plan(s), links_changed: false })
+  f.run()
+  const before = structuredClone(f.storage)
+  f.add(311, 'Another service')
+  f.guide[1].icon = null
+  for (const mode of ['preview', 'apply']) {
+    f.ctx.settings.schedule_mode = mode
+    assert.equal(f.run().history_deferred, true)
+    assert.deepEqual(f.storage, before)
+  }
+  f.ctx.heartbeat = progress => {
+    if (progress === 99) f.storage.revision++
+  }
+  assert.throws(f.run, /history was not confirmed/)
+  assert.deepEqual(f.storage.value, before.value)
+})
+
 test('a competing writer blocks scheduled work before reads, then the next tick can proceed', () => {
   const f = setup()
   const keys = []
