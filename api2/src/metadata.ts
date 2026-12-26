@@ -5,7 +5,8 @@ import type { Service } from './sky.ts'
 
 const columns = ['name_custom', 'title_custom', 'group_id', 'epg_channel_id'] as const
 type Field = typeof columns[number]
-export type MetadataFeed = Omit<Feed, 'health' | 'failover_ids'>
+export type MetadataFeed = Omit<Feed, 'health' | 'failover_ids'> & { revision: string }
+export type GuardedPatch = Patch & { if_revision: string }
 export type Patch = { id: number } & Partial<Pick<Feed, Field>>
 
 function totals() {
@@ -123,22 +124,26 @@ export function planMetadata(pack: SyncBaseline, lineup: Map<number, Service>, f
   const report = { checked, fields, group_order: order, updates: patches.length,
     slots: [...slots], preserved_slots: [...preserved] }
 
-  // Allow the reviewed native placement and hold release, but reject changes
-  // to identity, eligibility or any of the fields in the metadata batch.
-  function verify(read: (id: number) => MetadataFeed | null, written: boolean) {
-    for (const patch of patches) {
+  // Only live placement may change eligibility and holds. Always take the
+  // revision from the same read as the values we checked.
+  function verify(read: (id: number) => MetadataFeed | null, phase: 'review' | 'placed' | 'written') {
+    return patches.map(patch => {
       const feed = read(patch.id)
-      const prior = expected.get(patch.id)!
-      const values = written ? { ...prior, ...patch } : prior
-      if (!feed || feed.id !== patch.id || feed.playlist_id !== prior.playlist_id || feed.is_vod !== false ||
-          !feed.can_merge || feed.held_by_this_plugin !== false ||
-          (!written && patch.group_id !== undefined && feed.group !== prior.group) ||
+      const prior = phase === 'review' ? byId.get(patch.id)! : expected.get(patch.id)!
+      const values = phase === 'written' ? { ...prior, ...patch } : prior
+      if (!feed || typeof feed.revision !== 'string' || !/^[0-9a-f]{64}$/.test(feed.revision))
+        throw new Error('The editor must supply channel revisions for metadata updates')
+      if (feed.id !== patch.id || feed.playlist_id !== prior.playlist_id || feed.is_vod !== false ||
+          feed.can_merge !== (phase === 'review' ? prior.can_merge : true) ||
+          feed.held_by_this_plugin !== (phase === 'review' ? prior.held_by_this_plugin : false) ||
+          (phase !== 'written' && patch.group_id !== undefined && feed.group !== prior.group) ||
           feed.fingerprint !== prior.fingerprint || feed.title !== prior.title || feed.name !== prior.name ||
           feed.stream_id !== prior.stream_id || feed.stream_id_custom !== prior.stream_id_custom ||
           feed.channel !== prior.channel || feed.enabled !== prior.enabled || Number(feed.sort) !== Number(prior.sort) ||
           feed.group_internal !== prior.group_internal || columns.some(key => feed[key] !== values[key]))
         throw new Error('Channel metadata changed')
-    }
+      return { ...patch, if_revision: feed.revision }
+    })
   }
   return { patches, report, verify }
 }

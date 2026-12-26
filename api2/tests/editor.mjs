@@ -12,11 +12,17 @@ export function editor(autoImport = true) {
     custom: true, enabled: true, is_merged: false, parent_id: null, sort_order: group.id === 2 ? 1 : 2,
   })
   ctx.channels.get = (id, options) => {
-    assert.deepEqual(options.with, ['holds'])
-    return structuredClone(feeds.find(f => f.id === id) ?? null)
+    assert.deepEqual(options.with, ['holds', 'revision'])
+    const feed = feeds.find(f => f.id === id)
+    return feed ? { ...structuredClone(feed), revision: revision(feed) } : null
   }
+  const revision = feed => createHash('sha256').update(JSON.stringify(feed)).digest('hex')
   const batches = []
-  ctx.channels.updateMany = changes => {
+  ctx.channels.updateMany = rows => {
+    const changes = rows.map(({ if_revision, ...patch }) => {
+      if (if_revision !== revision(feeds.find(f => f.id === patch.id))) throw new Error('Stale channel')
+      return patch
+    })
     batches.push({ dryRun: ctx.dryRun, changes: structuredClone(changes) })
     if (!ctx.dryRun)
       for (const patch of changes) Object.assign(feeds.find(f => f.id === patch.id), patch)

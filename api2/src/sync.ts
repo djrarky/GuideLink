@@ -4,20 +4,20 @@ import { fromFile, targetOf } from './baseline.ts'
 import { nextHistory, validHistory } from './history.ts'
 import { openTarget } from './storage.ts'
 import { refresh, type RefreshContext } from './refresh.ts'
-import { planMetadata, type MetadataFeed, type Patch } from './metadata.ts'
+import { planMetadata, type MetadataFeed, type GuardedPatch } from './metadata.ts'
 import { scheduled } from './schedule.ts'
 import { checkGeneration, prepare, readGroups, readGuide } from './plugin.ts'
 
 interface SyncContext extends RefreshContext {
   trigger: string
   channels: Context['channels'] & {
-    get(id: number, options: { with: ['holds'] }): MetadataFeed | null
-    updateMany(rows: Patch[]): { updated: number, dry_run: boolean }
+    get(id: number, options: { with: ['holds', 'revision'] }): MetadataFeed | null
+    updateMany(rows: GuardedPatch[]): { updated: number, dry_run: boolean }
     applyLive(selection: Selection, revision: string): LivePlan
   }
 }
 
-function update(ctx: SyncContext, patches: Patch[]) {
+function update(ctx: SyncContext, patches: GuardedPatch[]) {
   const result = ctx.channels.updateMany(patches)
   if (result.dry_run !== ctx.dryRun || result.updated !== (ctx.dryRun ? 0 : patches.length))
     throw new Error('Unconfirmed metadata batch')
@@ -133,6 +133,7 @@ function execute(ctx: SyncContext, target: Target, mode: Mode, automatic: boolea
     return ctx.failure('Check missing services, native ordering and cross-service links before syncing', automatic ? target : report)
 
   const { patches, report: metadata, verify } = planMetadata(pack, lineup, input.feeds, input.groups, input.guide, plans)
+  const readChannel = (id: number) => ctx.channels.get(id, { with: ['holds', 'revision'] })
   const history = nextHistory(pack, input.guide, input.feeds, report.names, plans, patches)
   if (patches.length && history === pack.history)
     return ctx.failure('Cannot verify metadata ownership with the current guide. Preview again after checking identities.')
@@ -155,7 +156,7 @@ function execute(ctx: SyncContext, target: Target, mode: Mode, automatic: boolea
         ...overview, services: pending.length, metadata_updates: patches.length,
       })
     }
-    if (patches.length) update(ctx, patches) // The editor validates foreign keys in dry-run mode.
+    if (patches.length) update(ctx, verify(readChannel, 'review'))
     const services = pending.map(p => p.selection.channel)
     const holds = pending.reduce((n, p) => n + p.selection.hold.length, 0)
     const releases = pending.reduce((n, p) => n + p.selection.candidates.filter(id => owned.has(id)).length, 0)
@@ -171,13 +172,14 @@ function execute(ctx: SyncContext, target: Target, mode: Mode, automatic: boolea
     return ctx.failure('The approved plan changed. Preview again before syncing.')
   state.unchanged()
   const finish = state.prepareObservation(history)
-  // updateMany has no revision argument. Recheck after live selections and
-  // verify the sparse batch before publishing any new ownership evidence.
+  // Check revision support before committing a live selection. Applying
+  // the selection can change these rows, so never reuse these revisions.
+  if (pending.length && patches.length) verify(readChannel, 'review')
   function guard() {
     state.writer()
     checkGeneration(ctx, input, target.epg_id)
   }
-  function check(written: boolean) {
+  function check(phase: 'placed' | 'written') {
     state.unchanged()
     const current = readGuide(ctx, target.epg_id)
     if (current.generation !== generation || JSON.stringify(current.guide) !== JSON.stringify(input.guide) ||
@@ -186,13 +188,12 @@ function execute(ctx: SyncContext, target: Target, mode: Mode, automatic: boolea
     guard()
     // Read just the affected rows last, immediately before the single
     // transaction. Avoid scanning the rest of the playlist after reading them.
-    verify(id => ctx.channels.get(id, { with: ['holds'] }), written)
+    return verify(readChannel, phase)
   }
   function metadataBatch() {
     if (!patches.length) return 0
-    check(false)
-    update(ctx, patches)
-    check(true)
+    update(ctx, check('placed'))
+    check('written')
     return patches.length
   }
   return apply(ctx, pending, { guard, metadata: metadataBatch, finish }, overview)

@@ -216,3 +216,56 @@ test('native selection never resets manual XMLTV identifiers or cleared position
     assert.deepEqual(f.batches, [])
   }
 })
+
+test('an unsupported host stops a guarded sync before any live selection', () => {
+  for (const revision of [undefined, null, '', 'invalid']) {
+    const f = fresh()
+    const { approval } = f.preview()
+    const read = f.ctx.channels.get
+    f.ctx.channels.get = (...args) => ({ ...read(...args), revision })
+    assert.throws(() => f.sync(approval), /channel revisions/)
+    assert.deepEqual(f.applied, [])
+    assert.equal(f.batches.length, 1)
+    assert.equal(f.storage.revision, 1)
+  }
+})
+
+test('the revision used to apply metadata comes from the verified post-placement row', () => {
+  const f = fresh()
+  f.feeds[1].failover_ids = [3]
+  Object.assign(f.feeds[0], { channel: 4000, stream_id_custom: null, sort: null })
+  const tokens = []
+  const write = f.ctx.channels.updateMany
+  f.ctx.channels.updateMany = rows => {
+    tokens.push(rows[0].if_revision)
+    return write(rows)
+  }
+  const { approval } = f.preview()
+  f.sync(approval)
+  assert.equal(tokens.length, 2)
+  assert.notEqual(tokens[0], tokens[1])
+  assert.equal(f.feeds[0].channel, 310)
+  assert.equal(JSON.stringify(f.storage).includes('if_revision'), false)
+})
+
+test('a stale final row cancels the whole metadata batch without retry or history changes', () => {
+  const f = fresh()
+  delete f.pack.history[310].confirmed[2]
+  f.feeds[1].name_custom = null
+  const { approval } = f.preview()
+  const before = structuredClone(f.storage)
+  const write = f.ctx.channels.updateMany
+  let attempts = 0
+  f.ctx.channels.updateMany = rows => {
+    attempts++
+    assert.equal(rows.length, 2)
+    f.feeds.find(feed => feed.id === rows.at(-1).id).name_custom = 'My new name'
+    return write(rows)
+  }
+  assert.throws(() => f.sync(approval), /metadata was not confirmed/)
+  assert.equal(attempts, 1)
+  assert.equal(f.batches.length, 1)
+  assert.deepEqual(f.storage, before)
+  assert.equal(f.feeds.filter(feed => feed.name_custom === 'My new name').length, 1)
+  assert.equal(f.feeds.filter(feed => feed.name_custom === null).length, 1)
+})

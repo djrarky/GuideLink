@@ -27,6 +27,7 @@ test('only the sync package declares a schedule, disabled by default with previe
   for (const path of ['guidelink-preview', 'native/guidelink-preview', 'sync/guidelink']) {
     const m = JSON.parse(readFileSync('dist/' + path + '/plugin.json'))
     const sync = path === 'sync/guidelink'
+    assert.equal(m.api_version, sync ? '2.2.0' : '2.1.0')
     assert.equal(m.permissions.includes('scheduled_runs'), sync)
     assert.equal(m.capabilities.includes('scheduled'), sync)
     if (!sync) {
@@ -157,7 +158,7 @@ test('an operator change after live selection stops the metadata batch and owner
   const f = setup()
   const read = f.ctx.channels.get
   f.ctx.channels.get = (...args) => {
-    f.feeds[0].name_custom = 'Edited while running'
+    if (f.applied.length) f.feeds[0].name_custom = 'Edited while running'
     return read(...args)
   }
   assert.throws(f.run, /metadata was not confirmed/)
@@ -165,4 +166,23 @@ test('an operator change after live selection stops the metadata batch and owner
   assert.deepEqual(f.batches, [])
   assert.equal(f.feeds[0].name_custom, 'Edited while running')
   assert.equal(f.storage.revision, 1)
+})
+
+test('a save at scheduled batch entry survives the rejection and the next tick', () => {
+  const f = setup()
+  const before = structuredClone(f.storage)
+  const update = f.ctx.channels.updateMany
+  let attempts = 0
+  f.ctx.channels.updateMany = rows => {
+    attempts++
+    f.feeds[0].name_custom = 'Example Cinema UHD'
+    return update(rows)
+  }
+  assert.throws(f.run, /metadata was not confirmed/)
+  assert.deepEqual(f.storage, before)
+  assert.deepEqual(f.batches, [])
+  assert.equal(f.run().metadata_updates ?? 0, 0)
+  assert.equal(attempts, 1)
+  assert.equal(f.feeds[0].name_custom, 'Example Cinema UHD')
+  assert.equal(f.feeds[0].title_custom, 'Example Cinema HD')
 })

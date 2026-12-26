@@ -21,6 +21,7 @@ for (const variant of ['stock', 'native', 'sync']) {
   const manifest = JSON.parse(await readFile('plugin.json', 'utf8'))
   if (native) manifest.permissions.push('live_policy')
   if (sync) {
+    manifest.api_version = '2.2.0'
     manifest.id = 'guidelink'
     manifest.name = 'GuideLink'
     manifest.description = 'Preview, apply or schedule verified Sky UK live selections on an isolated editor.'

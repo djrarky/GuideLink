@@ -1,7 +1,7 @@
 # GuideLink for m3u-editor 1.x
 
 This branch provides read-only Sky UK previews for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972)
-and a separate [Stage 7 sync package](#run-an-isolated-sync) for an editor with the native live selection API.
+and a separate [sync package](#run-an-isolated-sync) for an editor with live selection and API 2.2 channel revisions.
 Use it on an isolated editor with the same playlist, guide and feed IDs as the
 PHP installation. The production PHP plugin stays at the repository root.
 
@@ -108,8 +108,10 @@ or weighted and multi-playlist policies.
 
 ## Run an isolated sync
 
-Use `dist/sync/guidelink/` only in a disposable editor with the live policy
-and hold safeguards from [PR #1964](https://github.com/m3ue/m3u-editor/pull/1964).
+Use `dist/sync/guidelink/` only on an isolated editor with both
+[live selection and hold safeguards](https://github.com/m3ue/m3u-editor/pull/1964)
+and [API 2.2 channel revisions](https://github.com/m3ue/m3u-editor/pull/1976).
+The sync manifest requires 2.2 so an older host cannot accept unguarded writes.
 This is a development build with the installation ID `guidelink`. It adds
 `db_write`, `plugin_state`, `network_egress` and `scheduled_runs` to the native preview
 permissions. Review the permission change when upgrading. Only **Refresh TV
@@ -214,14 +216,16 @@ only changes a field it previously wrote, when its value, provider fingerprint,
 Sky service ID and XMLTV identity still agree. An existing manual override or
 clear survives. A matching value alone grants no ownership.
 
-Preview validates proposed patches through the editor's dry-run
-`channels.updateMany`. Applying first commits the reviewed live selections.
-GuideLink then rechecks the guide, groups, channel placement, eligibility and
-original values, submits one sparse transaction and reads the results back
-before saving ownership. The batch API has no revision parameter. Keep other
-writers stopped on the isolated copy because an edit between the final read
-and write could still be overwritten. If a check fails, inspect the already
-committed changes and preview again.
+Manual preview validates the proposed changes using a guarded dry run.
+After live selection, GuideLink checks the guide, groups, channel placement,
+eligibility and original values again. It takes each `if_revision` from the
+same channel read that passed those checks. The editor locks the rows and
+rejects the entire metadata batch if any revision has changed, even if a
+manual edit arrives between the final read and the write.
+
+GuideLink verifies the saved values before recording ownership. A conflict
+leaves history untouched and stops the run without retrying. Earlier live
+selections commit separately. Review those changes and preview again.
 
 ### What persists after import
 
@@ -290,8 +294,9 @@ leaves the cost unknown. A cache hit reports zero requests and zero credits.
 The parser lives under `src/tvcl/`. `wiki.ts` defines the request and reads
 the revisions, `tables.ts` expands the cells, and `source.ts` combines the
 region and change rules. `refresh.ts` handles validation and storage.
-Native profile editing, channel label writes, guide mapping and scheduling
-remain pending. The plugin leaves VOD settings untouched.
+The sync package supports [channel labels and guide mapping](#review-channel-metadata)
+and [scheduled syncs](#schedule-an-isolated-sync). Profiles still require a
+one-time import. The plugin leaves VOD settings untouched.
 
 ## Repeat an offline comparison
 
