@@ -25,7 +25,7 @@ function validBaseline(pack: Baseline | SyncBaseline) {
     profile.aliases.every(row => typeof row?.target_stream_id === 'string' && strings(row.aliases))
 }
 
-export function targetOf(payload: Target): Target {
+export function targetOf(payload: Record<keyof Target, unknown>): Target {
   return { region: id(payload.region), playlist_id: id(payload.playlist_id), epg_id: id(payload.epg_id) }
 }
 

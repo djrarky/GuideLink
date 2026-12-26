@@ -1,17 +1,17 @@
-// Separate entrypoint for the manually operated editor build. No hooks,
-// schedule or persistent copies of native plans.
 import type { Context, LivePlan, Selection, ServicePlan, Target } from './contracts.ts'
 import { digest } from './decisions.ts'
 import { fromFile, targetOf } from './baseline.ts'
 import { nextHistory, validHistory } from './history.ts'
 import { openTarget } from './storage.ts'
 import { refresh, type RefreshContext } from './refresh.ts'
-import { planMetadata, type Patch } from './metadata.ts'
-import { prepare, snapshot } from './plugin.ts'
+import { planMetadata, type MetadataFeed, type Patch } from './metadata.ts'
+import { scheduled } from './schedule.ts'
+import { checkGeneration, prepare, readGroups, readGuide } from './plugin.ts'
 
 interface SyncContext extends RefreshContext {
   trigger: string
   channels: Context['channels'] & {
+    get(id: number, options: { with: ['holds'] }): MetadataFeed | null
     updateMany(rows: Patch[]): { updated: number, dry_run: boolean }
     applyLive(selection: Selection, revision: string): LivePlan
   }
@@ -41,13 +41,20 @@ function checked(selection: Selection, plan: LivePlan) {
   return { selection, plan }
 }
 
-function apply(ctx: SyncContext, pending: ServicePlan[], metadata: () => number, finish: () => void) {
+interface Commit {
+  guard(): void
+  metadata(): number
+  finish(): void
+}
+
+function apply(ctx: SyncContext, pending: ServicePlan[], commit: Commit, overview?: object) {
   const applied: number[] = []
   let rows = 0
   for (const { selection, plan } of pending) {
     const slot = selection.channel
     try {
       ctx.heartbeat(85 + Math.floor(14 * applied.length / pending.length), 'Applying live channel ' + slot)
+      commit.guard()
       const result = ctx.channels.applyLive(selection, plan.revision)
       if (result.applied !== true || result.revision !== plan.revision ||
           result.primary !== plan.primary || result.links_changed !== plan.links_changed ||
@@ -66,34 +73,42 @@ function apply(ctx: SyncContext, pending: ServicePlan[], metadata: () => number,
   let updated = 0
   try {
     ctx.heartbeat(99, 'Checking metadata and service history')
-    updated = metadata()
+    updated = commit.metadata()
   } catch {
     return ctx.failure('Channel metadata was not confirmed. Inspect the applied services and preview again.', { applied, rows })
   }
   try {
-    finish()
+    commit.guard()
+    commit.finish()
   } catch {
     return ctx.failure('Live selections completed but service history was not confirmed. Preview again.', { applied, rows })
   }
   return ctx.success(count(applied.length, 'service') + ' applied, ' + count(rows, 'channel record') + ' updated' +
     (updated ? ', metadata updated on ' + count(updated, 'stream') : ''),
-    { applied, rows, ...(updated && { metadata_updates: updated }), link_updates: pending.filter(p => p.plan.links_changed).length })
+    { ...overview, applied, rows, ...(updated && { metadata_updates: updated }), link_updates: pending.filter(p => p.plan.links_changed).length })
 }
 
-export function runAction(action: string, payload: Target & { approval?: string }, ctx: SyncContext) {
-  const preview = action === 'preview' && ctx.dryRun === true
-  const sync = action === 'sync' && ctx.dryRun === false
-  const refreshing = action === 'refresh' && ctx.dryRun === false
-  const importing = action === 'import_baseline' && ctx.dryRun === false
-  if (ctx.trigger !== 'manual' || (!preview && !sync && !importing && !refreshing)) return ctx.failure('Use a manual import, refresh, preview or sync action')
-  if (!ctx.channels?.planLive || (sync && !ctx.channels.applyLive))
-    return ctx.failure('The editor needs the native live selection API')
-  if (sync && (typeof payload.approval !== 'string' || !/^[0-9a-f]{64}$/.test(payload.approval)))
-    return ctx.failure('Supply the approval code from a fresh preview')
+type Mode = 'preview' | 'apply' | 'refresh' | 'import_baseline'
 
-  const target = targetOf(payload)
+export function runAction(action: string, payload: Target & { approval?: string }, ctx: SyncContext) {
+  if (action === 'scheduled_sync')
+    return scheduled(ctx, payload, (target, mode) => execute(ctx, target, mode, true))
+
+  if (ctx.trigger !== 'manual' ||
+      (action !== 'preview' && action !== 'sync' && action !== 'refresh' && action !== 'import_baseline') ||
+      ctx.dryRun !== (action === 'preview'))
+    return ctx.failure('Use a manual import, refresh, preview or sync action')
+  if (action === 'sync' && (typeof payload.approval !== 'string' || !/^[0-9a-f]{64}$/.test(payload.approval)))
+    return ctx.failure('Supply the approval code from a fresh preview')
+  return execute(ctx, targetOf(payload), action === 'sync' ? 'apply' : action, false, payload.approval)
+}
+
+function execute(ctx: SyncContext, target: Target, mode: Mode, automatic: boolean, approved?: string) {
+  if (!ctx.channels?.planLive || (mode === 'apply' && !ctx.channels.applyLive))
+    return ctx.failure('The editor needs the native live selection API')
+  const importing = mode === 'import_baseline'
   const state = openTarget(ctx, target, importing)
-  if (refreshing) return refresh(ctx, target, state)
+  if (mode === 'refresh') return refresh(ctx, target, state)
   const load = importing ? fromFile(ctx, target) : state.load
   const read = () => {
     const pack = load()
@@ -115,7 +130,7 @@ export function runAction(action: string, payload: Target & { approval?: string 
     })
   }
   if (!plans.length || report.native.differences.length || report.cross_links.length)
-    return ctx.failure('Check missing services, native ordering and cross-service links before syncing', report)
+    return ctx.failure('Check missing services, native ordering and cross-service links before syncing', automatic ? target : report)
 
   const { patches, report: metadata, verify } = planMetadata(pack, lineup, input.feeds, input.groups, input.guide, plans)
   const history = nextHistory(pack, input.guide, input.feeds, report.names, plans, patches)
@@ -124,10 +139,22 @@ export function runAction(action: string, payload: Target & { approval?: string 
 
   // Bind the review to all decisions and revisions, even unchanged services.
   // Native revisions cover channel inputs, holds, links, owner and ranking.
-  const approval = digest([ctx.user!.id, target, state.revision, generation, report.sync.digest,
+  const approval = automatic ? undefined : digest([ctx.user!.id, target, state.revision, generation, report.sync.digest,
     report.native, plans, metadata, patches, input.groups, input.guide.map(g => [g.id, g.channel_id, g.icon])])
   const pending = plans.filter(({ plan }) => plan.changed.length || plan.links_changed)
-  if (preview) {
+  const overview = automatic ? {
+    ...target, mode, blocked: report.native.blocked.length, preserved_slots: metadata.preserved_slots.length,
+    review: report.review,
+  } : undefined
+  if (mode === 'preview') {
+    if (automatic) {
+      // The scheduler has no host dry-run flag. Planning only: even a
+      // validation call to updateMany here would be a real database write.
+      return ctx.success(summary + ', ' + count(pending.length, 'pending service') + ', ' +
+        count(patches.length, 'metadata update') + ' (preview only)', {
+        ...overview, services: pending.length, metadata_updates: patches.length,
+      })
+    }
     if (patches.length) update(ctx, patches) // The editor validates foreign keys in dry-run mode.
     const services = pending.map(p => p.selection.channel)
     const holds = pending.reduce((n, p) => n + p.selection.hold.length, 0)
@@ -140,25 +167,33 @@ export function runAction(action: string, payload: Target & { approval?: string 
       count(patches.length, 'metadata update') + ', ' + count(deferred, 'deferred hold action') + '. Approval ' + approval,
       { ...report, metadata, state_revision: state.revision, approval, services, channel_updates, holds, releases, deferred })
   }
-  if (payload.approval !== approval)
+  if (!automatic && approved !== approval)
     return ctx.failure('The approved plan changed. Preview again before syncing.')
   state.unchanged()
   const finish = state.prepareObservation(history)
   // updateMany has no revision argument. Recheck after live selections and
   // verify the sparse batch before publishing any new ownership evidence.
-  function check(written: boolean) {
-    const current = snapshot(ctx, pack)
-    if (current.generation !== generation || JSON.stringify(current.guide) !== JSON.stringify(input.guide) ||
-        JSON.stringify(current.groups) !== JSON.stringify(input.groups))
-      throw new Error('Guide or groups changed')
-    verify(current.feeds, written)
-    state.unchanged()
+  function guard() {
+    state.writer()
+    checkGeneration(ctx, input, target.epg_id)
   }
-  return apply(ctx, pending, () => {
+  function check(written: boolean) {
+    state.unchanged()
+    const current = readGuide(ctx, target.epg_id)
+    if (current.generation !== generation || JSON.stringify(current.guide) !== JSON.stringify(input.guide) ||
+        JSON.stringify(readGroups(ctx, target.playlist_id)) !== JSON.stringify(input.groups))
+      throw new Error('Guide or groups changed')
+    guard()
+    // Read just the affected rows last, immediately before the single
+    // transaction. Avoid scanning the rest of the playlist after reading them.
+    verify(id => ctx.channels.get(id, { with: ['holds'] }), written)
+  }
+  function metadataBatch() {
     if (!patches.length) return 0
     check(false)
     update(ctx, patches)
     check(true)
     return patches.length
-  }, finish)
+  }
+  return apply(ctx, pending, { guard, metadata: metadataBatch, finish }, overview)
 }

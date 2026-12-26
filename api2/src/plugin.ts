@@ -1,5 +1,6 @@
 import type { Baseline, Context, Feed, Group, GuideRow, SyncBaseline, Target } from './contracts.ts'
 import { fromFile, targetOf, validate } from './baseline.ts'
+import { Busy } from './activity.ts'
 import { preview } from './preview.ts'
 
 // The local comparator imports the same engine as the editor.
@@ -27,35 +28,43 @@ export function idlePlaylist(ctx: Context, id: number) {
   const playlist = ctx.playlists.get(id)
   if (!playlist || playlist.id !== id || !playlist.auto_merge) throw new Error('Playlist unavailable')
   if (playlist.syncing !== false || playlist.scrubbing !== false || playlist.status === 'processing')
-    throw new Error('Playlist import or scrubber active')
+    throw new Busy('playlist', 'Playlist import or scrubber active')
   return playlist
 }
 
 // Guide pages carry their generation. API 2.1 returns live rows separately
 // from playlist status, so check the playlist on both sides of the read.
+function guidePage(ctx: Context, epg_id: number, after_id: number, limit: number) {
+  const { channels, ...meta } = ctx.epgs.channels(epg_id, { after_id, limit })
+  if (meta.id !== epg_id) throw new Error('Guide changed during pagination')
+  if (meta.processing !== false || meta.status === 'processing') throw new Busy('guide', 'Guide import active')
+  return { channels, stamp: JSON.stringify(meta) }
+}
+
 export function readGuide(ctx: Context, epg_id: number) {
   let generation: string | undefined
   const guide = readPages<GuideRow>(after_id => {
-    const { channels, ...meta } = ctx.epgs.channels(epg_id, { after_id, limit: 500 })
-    if (meta.processing !== false || meta.status === 'processing') throw new Error('Guide import active')
-    const stamp = JSON.stringify(meta)
-    if (meta.id !== epg_id || (generation && generation !== stamp))
-      throw new Error('Guide changed during pagination')
+    const { channels, stamp } = guidePage(ctx, epg_id, after_id, 500)
+    if (generation && generation !== stamp) throw new Error('Guide changed during pagination')
     generation = stamp
     return channels
   })
   return { guide, generation }
 }
 
-export function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline) {
-  const playlist = idlePlaylist(ctx, playlist_id)
-  const { guide, generation } = readGuide(ctx, epg_id)
-  const groups = version === 3 ? readPages<Group>(after_id => {
+export function readGroups(ctx: Context, playlist_id: number) {
+  return readPages<Group>(after_id => {
     const page = ctx.groups.list({ playlist_id, is_vod: false, after_id, limit: 500 })
     if (page.some(g => g.playlist_id !== playlist_id || g.is_vod !== false || typeof g.name !== 'string'))
       throw new Error('Unexpected live group')
     return page
-  }) : []
+  })
+}
+
+function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline) {
+  const playlist = idlePlaylist(ctx, playlist_id)
+  const { guide, generation } = readGuide(ctx, epg_id)
+  const groups = version === 3 ? readGroups(ctx, playlist_id) : []
   const feeds = readPages<Feed>(after_id => {
     const page = ctx.channels.list({
       playlist_id, is_vod: false, after_id, limit: 500,
@@ -72,6 +81,14 @@ export function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baselin
   if (JSON.stringify(playlist) !== JSON.stringify(idlePlaylist(ctx, playlist_id)))
     throw new Error('Playlist changed during pagination')
   return { guide, generation, playlist, feeds, groups }
+}
+
+// A service transaction protects its own live rows. Also check the playlist
+// and imported guide before each service and before publishing history.
+export function checkGeneration(ctx: Context, input: ReturnType<typeof snapshot>, epg_id: number) {
+  if (JSON.stringify(idlePlaylist(ctx, input.playlist.id)) !== JSON.stringify(input.playlist) ||
+      guidePage(ctx, epg_id, 0, 1).stamp !== input.generation)
+    throw new Error('Playlist or guide changed during sync')
 }
 
 // Both actions take the same complete, double-checked snapshot. The sync

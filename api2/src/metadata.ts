@@ -5,6 +5,7 @@ import type { Service } from './sky.ts'
 
 const columns = ['name_custom', 'title_custom', 'group_id', 'epg_channel_id'] as const
 type Field = typeof columns[number]
+export type MetadataFeed = Omit<Feed, 'health' | 'failover_ids'>
 export type Patch = { id: number } & Partial<Pick<Feed, Field>>
 
 function totals() {
@@ -124,13 +125,14 @@ export function planMetadata(pack: SyncBaseline, lineup: Map<number, Service>, f
 
   // Allow the reviewed native placement and hold release, but reject changes
   // to identity, eligibility or any of the fields in the metadata batch.
-  function verify(feeds: Feed[], written: boolean) {
-    const current = new Map(feeds.map(f => [f.id, f]))
+  function verify(read: (id: number) => MetadataFeed | null, written: boolean) {
     for (const patch of patches) {
-      const feed = current.get(patch.id)
+      const feed = read(patch.id)
       const prior = expected.get(patch.id)!
       const values = written ? { ...prior, ...patch } : prior
-      if (!feed || !feed.can_merge || feed.held_by_this_plugin !== false ||
+      if (!feed || feed.id !== patch.id || feed.playlist_id !== prior.playlist_id || feed.is_vod !== false ||
+          !feed.can_merge || feed.held_by_this_plugin !== false ||
+          (!written && patch.group_id !== undefined && feed.group !== prior.group) ||
           feed.fingerprint !== prior.fingerprint || feed.title !== prior.title || feed.name !== prior.name ||
           feed.stream_id !== prior.stream_id || feed.stream_id_custom !== prior.stream_id_custom ||
           feed.channel !== prior.channel || feed.enabled !== prior.enabled || Number(feed.sort) !== Number(prior.sort) ||

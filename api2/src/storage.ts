@@ -1,4 +1,5 @@
 import type { Context, SyncBaseline, Target } from './contracts.ts'
+import { Busy } from './activity.ts'
 import { digest } from './decisions.ts'
 
 export interface StorageContext extends Context {
@@ -63,8 +64,12 @@ function read(ctx: StorageContext) {
 export function openTarget(ctx: StorageContext, target: Target, importing: boolean) {
   if (!ctx.user?.id || !ctx.state?.read || !ctx.store?.get)
     throw new Error('Native plugin storage requires an editor user and plugin_state')
-  if (!ctx.dryRun && !ctx.locks.acquire('guidelink:' + ctx.user.id))
-    throw new Error('Another GuideLink write is in progress')
+  const lock = 'guidelink:' + ctx.user.id
+  function writer() {
+    // The host grants an existing lock again only to its current run.
+    if (!ctx.locks.acquire(lock)) throw new Busy('writer', 'Another GuideLink write is in progress')
+  }
+  if (!ctx.dryRun) writer()
   const { revision, targets } = read(ctx)
   const id = key(target)
   const saved = targets[id]
@@ -135,5 +140,5 @@ export function openTarget(ctx: StorageContext, target: Target, importing: boole
     if (!saved) throw new Error('Missing native target')
     return canonical(history) === canonical(saved.history) ? unchanged : prepareSave({ ...saved, history })
   }
-  return { load, install, replaceSource, prepareObservation, revision, unchanged }
+  return { load, install, replaceSource, prepareObservation, revision, unchanged, writer }
 }

@@ -14,7 +14,7 @@ test('only the separate, manual sync package can write, after review', () => {
     assert.equal(m.permissions.includes('db_write'), writer)
     assert.equal(m.hooks, undefined)
     assert.equal(m.actions[0].dry_run, true)
-    assert.equal(m.actions.length, writer ? 4 : 1)
+    assert.equal(m.actions.length, writer ? 5 : 1)
     assert.equal(m.permissions.includes('plugin_state'), writer)
     assert.equal(m.permissions.includes('network_egress'), writer)
     if (writer) {

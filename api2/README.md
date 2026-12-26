@@ -1,7 +1,7 @@
 # GuideLink for m3u-editor 1.x
 
 This branch provides read-only Sky UK previews for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972)
-and a separate [Stage 6 manual sync and source refresh](#run-an-isolated-sync) for an editor with the native live selection API.
+and a separate [Stage 7 sync package](#run-an-isolated-sync) for an editor with the native live selection API.
 Use it on an isolated editor with the same playlist, guide and feed IDs as the
 PHP installation. The production PHP plugin stays at the repository root.
 
@@ -111,9 +111,9 @@ or weighted and multi-playlist policies.
 Use `dist/sync/guidelink/` only in a disposable editor with the live policy
 and hold safeguards from [PR #1964](https://github.com/m3ue/m3u-editor/pull/1964).
 This is a development build with the installation ID `guidelink`. It adds
-`db_write`, `plugin_state` and `network_egress` to the native preview
+`db_write`, `plugin_state`, `network_egress` and `scheduled_runs` to the native preview
 permissions. Review the permission change when upgrading. Only **Refresh TV
-Channel Lists** uses the network. The package has no scheduled runs or hooks.
+Channel Lists** uses the network. The [schedule](#schedule-an-isolated-sync) starts disabled. There are no hooks.
 Keep production on the PHP plugin.
 
 1. Take a copy with matching channel, owner, playlist and installation IDs.
@@ -151,6 +151,42 @@ its own editor transaction. If a revision becomes stale, the sync stops.
 Check the reported service and any earlier committed services, then generate
 a fresh preview. Restore the isolated copy to undo a rehearsal. The plugin
 never retries writes automatically.
+
+### Schedule an isolated sync
+
+Use the sync package on a copy of the editor. The administrator who trusts
+the plugin owns its scheduled runs. Import the target as that user and check
+a manual preview first. The two preview-only packages have no schedule.
+
+1. Choose one playlist, imported Sky guide and region in the scheduled sync
+   settings. They must match an imported target owned by the run user.
+2. Keep **Preview only**, choose the cron expression and enable scheduled
+   sync. The default `45 5 * * *` runs daily at 05:45 in the editor timezone.
+   The editor's scheduler and queue worker must be running.
+3. Review the scheduled summary in plugin run history. The host queues
+   schedules with writes enabled, so scheduled preview only computes the
+   plan. It never submits a metadata batch or issues an approval code.
+   Manual Preview sync still validates pending edits with the host's dry run.
+4. To authorize recurring writes on the copy, select **Apply changes**.
+   Each tick plans against the current inventory, guide, ownership and
+   saved source. Manual apply still needs a fresh manual approval. Disable
+   the toggle to stop future ticks. A queued job rechecks the setting on
+   startup. Cancel an already running job separately.
+
+Scheduled runs use native storage and never fetch TV Channel Lists or
+consume Scrape.do credits. Run **Refresh TV Channel Lists** separately
+when you want a new source. Only the editor scheduler can invoke the
+scheduled action, even if the editor lists it among manual actions.
+
+The editor suppresses another pending or running scheduled action. A
+per-user writer lock also covers manual apply, import and source refresh.
+A busy writer, playlist import, scrubber or guide import at startup skips
+the tick without retrying. Check `skipped` for the reason. A changed input
+during planning invalidates the plan. The plugin checks the lock, playlist
+and guide again at write boundaries and reads the affected streams just
+before the metadata transaction. If a run stops after a service commits,
+inspect the result and run a fresh preview. The editor releases the lock
+when the run ends.
 
 ### Review channel metadata
 

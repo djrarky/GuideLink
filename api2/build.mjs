@@ -23,9 +23,17 @@ for (const variant of ['stock', 'native', 'sync']) {
   if (sync) {
     manifest.id = 'guidelink'
     manifest.name = 'GuideLink'
-    manifest.description = 'Manually preview and apply verified Sky UK live selections on an isolated editor.'
-    manifest.permissions.push('db_write', 'plugin_state', 'network_egress')
+    manifest.description = 'Preview, apply or schedule verified Sky UK live selections on an isolated editor.'
+    manifest.capabilities.push('scheduled')
+    manifest.permissions.push('db_write', 'plugin_state', 'network_egress', 'scheduled_runs')
     manifest.settings = [
+      { id: 'schedule_enabled', type: 'boolean', label: 'Enable scheduled sync', default: false },
+      { id: 'schedule_cron', type: 'cron', label: 'Sync schedule (editor time)', default: '45 5 * * *' },
+      { id: 'schedule_mode', type: 'select', label: 'Scheduled action', default: 'preview',
+        options: { preview: 'Preview only', apply: 'Apply changes' } },
+      ...manifest.actions[0].fields.map(({ id, label, ...field }) => ({
+        ...field, id: 'schedule_' + id, label: 'Scheduled sync — ' + label, required: false,
+      })),
       { id: 'transport', type: 'select', label: 'TV Channel Lists download method', default: 'direct',
         options: { direct: 'Direct HTTPS', scrape_do: 'Scrape.do (standard request)' } },
       { id: 'source_cache_days', type: 'number', label: 'Reuse TV Channel Lists for (days)', default: 2 },
@@ -45,6 +53,8 @@ for (const variant of ['stock', 'native', 'sync']) {
       id: 'refresh', label: 'Refresh TV Channel Lists', dry_run: false,
       fields: manifest.actions[0].fields,
     })
+    manifest.actions.push({ id: 'scheduled_sync', label: 'Scheduled sync (scheduler only)', fields: [] })
+    manifest.schedules = [{ action: 'scheduled_sync', enabled_setting: 'schedule_enabled', cron_setting: 'schedule_cron' }]
   }
   await writeFile(output + '/plugin.json', JSON.stringify(manifest, null, 2) + '\n')
   await copyFile('node_modules/@noble/hashes/LICENSE', output + '/LICENSE-noble-hashes')

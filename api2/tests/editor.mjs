@@ -11,6 +11,10 @@ export function editor(autoImport = true) {
   for (const group of f.groups) Object.assign(group, {
     custom: true, enabled: true, is_merged: false, parent_id: null, sort_order: group.id === 2 ? 1 : 2,
   })
+  ctx.channels.get = (id, options) => {
+    assert.deepEqual(options.with, ['holds'])
+    return structuredClone(feeds.find(f => f.id === id) ?? null)
+  }
   const batches = []
   ctx.channels.updateMany = changes => {
     batches.push({ dryRun: ctx.dryRun, changes: structuredClone(changes) })
