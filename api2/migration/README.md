@@ -6,11 +6,12 @@ eventually recover. It runs separately from the JavaScript plugin. Neither
 preview package contains this tool or has write access.
 
 **The preview plugin cannot receive holds.** The target must be the trusted
-API 2.1 production installation with ID `guidelink`, the same numeric
+API 2.2 sync installation with ID `guidelink`, the same numeric
 installation ID and the native holds table from
 [editor PR #1964](https://github.com/m3ue/m3u-editor/pull/1964).
-The [manual sync build](../README.md#run-an-isolated-sync) uses this ID for
-testing. Keep transfers on an isolated rehearsal database until release.
+The [sync build](../README.md#run-an-isolated-sync) requires
+[channel revision checks](https://github.com/m3ue/m3u-editor/pull/1976).
+Keep transfers on an isolated rehearsal database until release.
 
 The hold export and the [profile and service baseline](../README.md#export-the-private-baseline)
 are separate. Capture both while PHP is idle. Transfer holds before enabling
@@ -104,10 +105,13 @@ individually to preserve later user choices.
 
 ## Integration tests
 
-With `PGHOST` and `PGUSER` pointing at a disposable PostgreSQL server, use
-an empty database named `guidelink_test`. The tests create synthetic tables
-and leave them in that database for inspection.
+Build the sync package from the repository root. With `PGHOST` and `PGUSER`
+pointing at a disposable PostgreSQL server, use an empty database named
+`guidelink_test`. The tests use a temporary copy of the built manifest and
+entrypoint. They leave the synthetic tables in the database for inspection.
 
 ```sh
+npm --prefix api2 ci --ignore-scripts
+npm --prefix api2 test
 PGDATABASE=guidelink_test php api2/tests/migration/run.php
 ```

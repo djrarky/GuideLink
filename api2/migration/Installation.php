@@ -22,8 +22,8 @@ final class Installation
                 AND available AND enabled IS FALSE
                 AND trust_state = 'trusted' AND integrity_status = 'verified'
             SQL);
-        if ($plugin['id'] !== $id || $plugin['api_version'] !== '2.1.0' || ! $plugin['path']) {
-            throw new Refused('Expected the original installation and the trusted, disabled API 2.1 production package.');
+        if ($plugin['id'] !== $id || $plugin['api_version'] !== '2.2.0' || ! $plugin['path']) {
+            throw new Refused('Expected the original installation and the trusted, disabled API 2.2 sync package.');
         }
 
         $root = realpath($plugin['path']);

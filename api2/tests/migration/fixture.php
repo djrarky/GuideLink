@@ -9,6 +9,17 @@ use PDO;
 // Minimal PostgreSQL fixture. Use only in an empty disposable database.
 function fixture(PDO $db, string $path, int $plugin): void
 {
+    // Exercise the actual sync manifest so the transfer cannot silently
+    // fall behind a change to the plugin API or permissions.
+    $package = __DIR__.'/../../dist/sync/guidelink';
+    if (! is_file($package.'/plugin.json') || ! is_file($package.'/plugin.js')) {
+        throw new \RuntimeException('Build the sync package with npm --prefix api2 test first.');
+    }
+    mkdir($path, 0700);
+    copy($package.'/plugin.json', $path.'/plugin.json');
+    copy($package.'/plugin.js', $path.'/plugin.js');
+    $manifest = json_decode(file_get_contents($path.'/plugin.json'), true, 512, JSON_THROW_ON_ERROR);
+
     $db->exec(<<<'SQL'
         CREATE TABLE users (id bigint PRIMARY KEY);
         CREATE TABLE playlists (id bigint PRIMARY KEY, user_id bigint, uuid text, status text, processing json);
@@ -34,16 +45,12 @@ function fixture(PDO $db, string $path, int $plugin): void
             user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE
         );
         SQL);
-    $manifest = ['id' => 'guidelink', 'api_version' => '2.1.0', 'version' => 'test',
-        'entrypoint' => 'plugin.js', 'permissions' => ['db_read', 'live_policy']];
-    mkdir($path, 0700);
-    file_put_contents($path.'/plugin.json', encode($manifest));
-    file_put_contents($path.'/plugin.js', "// Fixture only\n");
     $hashes = ['entrypoint_hash' => hash_file('sha256', $path.'/plugin.js'),
         'manifest_hash' => hash_file('sha256', $path.'/plugin.json')];
     $hashes['plugin_hash'] = digest(['plugin.js' => $hashes['entrypoint_hash'], 'plugin.json' => $hashes['manifest_hash']]);
     $db->prepare("INSERT INTO extension_plugins VALUES
-        (?, 'guidelink', '2.1.0', 'test', 'plugin.js', ?, ?, true, false, 'installed', 'valid', 'trusted', 'verified', ?, ?, ?, ?)")
-        ->execute([$plugin, encode($manifest['permissions']), $path, encode($hashes), $hashes['manifest_hash'],
-            $hashes['entrypoint_hash'], $hashes['plugin_hash']]);
+        (?, ?, ?, ?, ?, ?, ?, true, false, 'installed', 'valid', 'trusted', 'verified', ?, ?, ?, ?)")
+        ->execute([$plugin, $manifest['id'], $manifest['api_version'], $manifest['version'], $manifest['entrypoint'],
+            encode($manifest['permissions']), $path, encode($hashes), $hashes['manifest_hash'], $hashes['entrypoint_hash'],
+            $hashes['plugin_hash']]);
 }

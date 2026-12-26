@@ -78,6 +78,7 @@ function run(PDO $db, PDO $concurrent, string $path): void
         ["INSERT INTO channel_scrubbers VALUES (3,true,'idle')", 'DELETE FROM channel_scrubbers', 'Wait for imports'],
         ["INSERT INTO extension_plugin_runs VALUES ('pending')", 'DELETE FROM extension_plugin_runs', 'Wait for imports'],
         ["UPDATE extension_plugins SET plugin_id='guidelink-preview' WHERE id=1", "UPDATE extension_plugins SET plugin_id='guidelink' WHERE id=1", 'Missing or ambiguous'],
+        ["UPDATE extension_plugins SET api_version='2.1.0' WHERE id=1", "UPDATE extension_plugins SET api_version='2.2.0' WHERE id=1", 'API 2.2 sync package'],
         ["UPDATE extension_plugins SET trust_state='blocked' WHERE id=1", "UPDATE extension_plugins SET trust_state='trusted' WHERE id=1", 'Missing or ambiguous'],
         ["UPDATE channels SET source_id='reused' WHERE id=1", "UPDATE channels SET source_id='1' WHERE id=1", 'evidence changed'],
         ["UPDATE channels SET stream_id='new' WHERE id=1", "UPDATE channels SET stream_id='' WHERE id=1", 'evidence changed'],
