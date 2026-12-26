@@ -8,9 +8,9 @@ const hash = /^[a-f0-9]{64}$/
 const number = /^[1-9]\d*$/
 const managedFields = new Set(['channel', 'stream_id_custom', 'title_custom', 'name_custom', 'group_id', 'epg_channel_id', 'sort', 'logo_type'])
 
-export function validHistory(history: SyncBaseline['history']) {
+export function validHistory(history: SyncBaseline['history'], allowEmpty = false) {
   const ids = new Set<string>()
-  if (!history || typeof history !== 'object' || Array.isArray(history) || !Object.keys(history).length) return false
+  if (!history || typeof history !== 'object' || Array.isArray(history) || (!allowEmpty && !Object.keys(history).length)) return false
   for (const [slot, row] of Object.entries(history)) {
     if (!number.test(slot) || !row || typeof row.sid !== 'string' || !number.test(row.sid) || ids.has(row.sid) ||
         typeof row.stream_id !== 'string' || !row.stream_id || !(row.name === null || typeof row.name === 'string') ||

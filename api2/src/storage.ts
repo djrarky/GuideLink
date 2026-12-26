@@ -1,4 +1,5 @@
 import type { Context, SyncBaseline, Target } from './contracts.ts'
+import { validHistory } from './history.ts'
 import { Busy } from './activity.ts'
 import { digest } from './decisions.ts'
 
@@ -22,6 +23,7 @@ interface SavedTarget extends Target {
   profile: SyncBaseline['profile']
   history: SyncBaseline['history']
   sourceDigest: string
+  needsReview?: true
 }
 interface Document {
   version: 1
@@ -54,27 +56,37 @@ function read(ctx: StorageContext) {
   if (!Number.isSafeInteger(revision) || revision < 1 || value?.version !== 1 ||
       !value.targets || typeof value.targets !== 'object' || Array.isArray(value.targets) ||
       Object.entries(value.targets).some(([id, t]) => !t || key(t) !== id || !t.history || !t.profile ||
+        (t.needsReview !== undefined && t.needsReview !== true) ||
         !/^[0-9a-f]{64}$/.test(t.sourceDigest)))
     throw new Error('Unknown or damaged GuideLink state')
   return { revision, targets: value.targets }
 }
 
-// Writers share a per-user lock because all targets use one state revision.
-// The host releases it on completion, cancellation or failure.
-export function openTarget(ctx: StorageContext, target: Target, importing: boolean) {
+function ownerId(ctx: StorageContext) {
   if (!ctx.user?.id || !ctx.state?.read || !ctx.store?.get)
     throw new Error('Native plugin storage requires an editor user and plugin_state')
-  const lock = 'guidelink:' + ctx.user.id
-  function writer() {
-    // The host grants an existing lock again only to its current run.
-    if (!ctx.locks.acquire(lock)) throw new Busy('writer', 'Another GuideLink write is in progress')
-  }
-  if (!ctx.dryRun) writer()
+  return ctx.user.id
+}
+
+// Writers share a per-user lock because all targets use one state revision.
+// The host releases it on completion, cancellation or failure.
+export function lockWriter(ctx: StorageContext) {
+  if (ctx.dryRun) throw new Error('A preview cannot request a writer lock')
+  // The host grants an existing lock again only to its current run.
+  const key = 'guidelink:' + ownerId(ctx)
+  if (!ctx.locks.acquire(key))
+    throw new Busy('writer', 'Another GuideLink write is in progress')
+}
+
+export function openTarget(ctx: StorageContext, target: Target, creating: boolean) {
+  const writer = () => lockWriter(ctx)
+  if (ctx.dryRun) ownerId(ctx)
+  else writer()
   const { revision, targets } = read(ctx)
   const id = key(target)
   const saved = targets[id]
-  if (importing && saved) throw new Error('This target has already been imported')
-  if (!importing && !saved) throw new Error('Import this target before running a native preview')
+  if (creating && saved) throw new Error('This target has already been imported or created')
+  if (!creating && !saved) throw new Error('Import this target or create a native profile first')
 
   function unchanged() {
     if (read(ctx).revision !== revision) throw new Error('Native GuideLink state changed. Preview again.')
@@ -83,6 +95,7 @@ export function openTarget(ctx: StorageContext, target: Target, importing: boole
   function load(): SyncBaseline {
     unchanged()
     if (!saved) throw new Error('Missing native target')
+    if (!validHistory(saved.history, saved.needsReview)) throw new Error('Invalid Sky identity history')
     const source = ctx.store.get<SyncBaseline['source']>('lineup:' + saved.sourceDigest)
     if (!source || digest(canonical(source)) !== saved.sourceDigest)
       throw new Error('Missing or mismatched native source cache')
@@ -93,7 +106,10 @@ export function openTarget(ctx: StorageContext, target: Target, importing: boole
   // Check the entire user document before writing the cache or any live rows.
   function prepareSave(data: SavedTarget) {
     if (ctx.dryRun) throw new Error('Cannot change GuideLink state in preview')
-    const next: Document = { version: 1, targets: { ...targets, [id]: data } }
+    const destination = key(data)
+    if (destination !== id && targets[destination]) throw new Error('That region already has a profile')
+    const next: Document = { version: 1, targets: { ...targets, [destination]: data } }
+    if (destination !== id) delete next.targets[id]
     sized(next, 4 * 1024 * 1024)
     return () => {
       const result = ctx.state.replace(revision, next)
@@ -103,13 +119,14 @@ export function openTarget(ctx: StorageContext, target: Target, importing: boole
     }
   }
 
-  function publish({ profile, history, source }: SyncBaseline) {
+  function publish({ profile, history, source, region }: SyncBaseline, needsReview = saved?.needsReview) {
     unchanged()
     const sourceDigest = digest(canonical(source))
-    if (saved?.sourceDigest === sourceDigest) return revision
+    if (saved?.sourceDigest === sourceDigest && saved.region === region &&
+        canonical(saved.profile) === canonical(profile)) return revision
     const cache = 'lineup:' + sourceDigest
     sized(source, 256 * 1024)
-    const save = prepareSave({ ...target, profile, history, sourceDigest })
+    const save = prepareSave({ ...target, region, profile, history, sourceDigest, ...(needsReview && { needsReview }) })
     // Publish the reference only after the immutable entry can be read back.
     // A refused compare-and-swap cannot corrupt another target's source.
     if (!ctx.store.get(cache)) {
@@ -120,25 +137,34 @@ export function openTarget(ctx: StorageContext, target: Target, importing: boole
     const next = save()
     // Only reclaim a superseded entry after the new reference is durable.
     // Other playlists can still be using the old lineup.
-    if (saved && !Object.values(targets).some(t => t !== saved && t.sourceDigest === saved.sourceDigest)) {
+    if (saved && saved.sourceDigest !== sourceDigest &&
+        !Object.values(targets).some(t => t !== saved && t.sourceDigest === saved.sourceDigest)) {
       try { ctx.store.delete('lineup:' + saved.sourceDigest) } catch { /* The new lineup is already committed. */ }
     }
     return next
   }
 
   function install(pack: SyncBaseline) {
-    if (!importing || ctx.dryRun) throw new Error('Expected a one-time import')
+    if (!creating || ctx.dryRun) throw new Error('Expected a one-time import')
     return publish(pack)
   }
 
   function replaceSource(source: SyncBaseline['source']) {
-    if (importing || !saved || ctx.dryRun) throw new Error('Expected an existing target')
+    if (creating || !saved || ctx.dryRun) throw new Error('Expected an existing target')
     return publish({ ...load(), source })
+  }
+
+  function saveProfile(region: number, profile: SyncBaseline['profile'], source: SyncBaseline['source']) {
+    return publish({ ...target, version: 3, region, profile, source, history: saved?.history ?? {}, held: {} }, true)
   }
 
   function prepareObservation(history: SyncBaseline['history']) {
     if (!saved) throw new Error('Missing native target')
-    return canonical(history) === canonical(saved.history) ? unchanged : prepareSave({ ...saved, history })
+    if (!saved.needsReview && canonical(history) === canonical(saved.history)) return unchanged
+    if (!validHistory(history)) throw new Error('Cannot confirm service identities for this profile')
+    const { needsReview, ...confirmed } = saved
+    return prepareSave({ ...confirmed, history })
   }
-  return { load, install, replaceSource, prepareObservation, revision, unchanged, writer }
+  return { load, install, saveProfile, replaceSource, prepareObservation, revision, unchanged, writer,
+    needsReview: saved?.needsReview === true }
 }

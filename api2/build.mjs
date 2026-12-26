@@ -1,3 +1,4 @@
+import { profileActions } from './profile-actions.mjs'
 import { build } from 'esbuild'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 
@@ -55,6 +56,7 @@ for (const variant of ['stock', 'native', 'sync']) {
       fields: manifest.actions[0].fields,
     })
     manifest.actions.push({ id: 'scheduled_sync', label: 'Scheduled sync (scheduler only)', fields: [] })
+    manifest.actions.push(...profileActions(manifest.actions[0].fields))
     manifest.schedules = [{ action: 'scheduled_sync', enabled_setting: 'schedule_enabled', cron_setting: 'schedule_cron' }]
   }
   await writeFile(output + '/plugin.json', JSON.stringify(manifest, null, 2) + '\n')

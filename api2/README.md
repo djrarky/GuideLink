@@ -2,8 +2,9 @@
 
 This branch provides read-only Sky UK previews for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972)
 and a separate [sync package](#run-an-isolated-sync) for an editor with live selection and API 2.2 channel revisions.
-Use it on an isolated editor with the same playlist, guide and feed IDs as the
-PHP installation. The production PHP plugin stays at the repository root.
+On an isolated Rust editor, [create a native profile](#create-a-native-profile)
+without PHP, or migrate an existing one with matching playlist, guide and
+feed IDs. The production PHP plugin stays at the repository root.
 
 ## Run a file-based comparison
 
@@ -114,9 +115,58 @@ and [API 2.2 channel revisions](https://github.com/m3ue/m3u-editor/pull/1976).
 The sync manifest requires 2.2 so an older host cannot accept unguarded writes.
 This is a development build with the installation ID `guidelink`. It adds
 `db_write`, `plugin_state`, `network_egress` and `scheduled_runs` to the native preview
-permissions. Review the permission change when upgrading. Only **Refresh TV
-Channel Lists** uses the network. The [schedule](#schedule-an-isolated-sync) starts disabled. There are no hooks.
+permissions. Review the permission change when upgrading. **Load Sky regions**
+and **Refresh TV Channel Lists** share a single download path. The
+[schedule](#schedule-an-isolated-sync) starts disabled. There are no hooks.
 Keep production on the PHP plugin.
+
+### Create a native profile
+
+1. Register, trust and enable the sync package on the isolated editor.
+   As the playlist owner, check the live playlist and imported Sky guide are
+   idle. Choose the [download method](#refresh-tv-channel-lists).
+2. Run **Load Sky regions**. The run result lists each number, name and
+   country from TV Channel Lists. The editor currently supports static
+   select options, so enter the listed number in the region field. Loading
+   regions uses one request on a cache miss and leaves existing profiles alone.
+3. Run **Create profile** with the playlist, guide and region. Optionally
+   enter a name, group rules, matching thresholds or custom aliases.
+   Bundled Sky UK aliases and managed groups default to Yes. Quarantine
+   defaults to No. Check the regional assignments and channel count in
+   the result. A duplicate playlist, guide and region cannot replace a profile.
+4. Continue with [review and apply](#review-and-apply). Until the first
+   reviewed sync succeeds, the profile has no confirmed service bindings.
+   Existing values that happen to match grant no ownership. Manually
+   disabled merging stays protected. For a PHP upgrade that needs existing
+   ownership, use the migration path below before creating a profile.
+
+### Edit a profile
+
+Use **View profile** with the current playlist, guide and region. Its run
+result shows the settings, aliases, region and current revision. Use that
+revision in **Edit profile**. If another write has advanced it, view the
+profile again. Unchanged saves keep the revision. A changed profile cancels
+old approvals and pauses scheduled writes until **Apply reviewed sync**
+succeeds. Scheduled previews can still run.
+
+* Blank fields keep their values. Each supplied list replaces that list.
+  Enter one item per line or a single `-` to clear it. Regular expressions
+  use JavaScript syntax, without delimiters, and ignore case.
+* Custom aliases use the guide's exact XMLTV ID. Repeat the ID for multiple
+  names. For example, `306.uk = Lantern Feature` accepts a provider label for
+  that service. Check the current guide first. Conflicting names, duplicate
+  normalized aliases, unknown targets and time-shift mismatches stop the save.
+  The editor records action inputs in run history. Keep credentials out.
+* To switch regions, supply the current region and **New Sky region number**.
+  The profile moves in one state update and keeps its settings and history.
+  An occupied destination is refused. Review the new mapping and update the
+  scheduled region separately. To keep two profiles, use **Create profile**
+  for the second region instead.
+* Creating or moving a profile requires a fresh shared catalogue. Run
+  **Load Sky regions** again if it expired. Ordinary edits use the saved
+  regional lineup. Profile saves never download listings or change channels.
+
+### Migrate an existing PHP profile
 
 1. Take a copy with matching channel, owner, playlist and installation IDs.
    Stop imports and other writers on the copy. Register and trust the sync
@@ -128,9 +178,12 @@ Keep production on the PHP plugin.
    same three IDs. Check the returned revision, identity and alias counts.
    This action saves plugin data only. It refuses to overwrite a target.
 3. Move the private file out of the editor and restart the test worker.
-   Run **Preview sync** with the same IDs. Compare the saved chains, hold
+
+### Review and apply
+
+1. Run **Preview sync** with the same IDs. Compare the saved chains, hold
    owners and state revision before and after this read.
-4. Review the proposed numbers in `services`, `channel_updates`, `holds`,
+2. Review the proposed numbers in `services`, `channel_updates`, `holds`,
    `releases`, the ordered `changes`, [metadata](#review-channel-metadata)
    and the native planner report. A metadata-only batch can have zero
    native services to apply.
@@ -138,12 +191,12 @@ Keep production on the PHP plugin.
    An incomplete service keeps its saved chain. A service without a viable
    primary or a standalone hold waits for review. An ordering disagreement
    or cross-service link prevents issuing an approval code.
-5. Run **Apply reviewed sync** with the same IDs and the approval code in
+3. Run **Apply reviewed sync** with the same IDs and the approval code in
    the preview summary. The plugin repeats matching and planning, reads
    inputs twice and compares the decisions and service revisions to the
    preview. A change to the user, target or state revision also invalidates
    the code. The editor controls access.
-6. Compare channel IDs, primary IDs, ordered backups, inactive links and
+4. Compare channel IDs, primary IDs, ordered backups, inactive links and
    hold owners with the original copy. Expect eligible legacy link ownership
    to be recorded on the first sync. Preview again and use the new code to
    check that an unchanged sync applies zero services.
@@ -157,11 +210,11 @@ never retries writes automatically.
 ### Schedule an isolated sync
 
 Use the sync package on a copy of the editor. The administrator who trusts
-the plugin owns its scheduled runs. Import the target as that user and check
+the plugin owns its scheduled runs. Create or import the profile as that user and check
 a manual preview first. The two preview-only packages have no schedule.
 
 1. Choose one playlist, imported Sky guide and region in the scheduled sync
-   settings. They must match an imported target owned by the run user.
+   settings. They must match a saved profile owned by the run user.
 2. Keep **Preview only**, choose the cron expression and enable scheduled
    sync. The default `45 5 * * *` runs daily at 05:45 in the editor timezone.
    The editor's scheduler and queue worker must be running.
@@ -227,7 +280,7 @@ GuideLink verifies the saved values before recording ownership. A conflict
 leaves history untouched and stops the run without retrying. Earlier live
 selections commit separately. Review those changes and preview again.
 
-### What persists after import
+### What persists after setup
 
 * `storage.ts` keeps settings, selected aliases and confirmed Sky identities
   in `ctx.state` for each playlist, guide and region. The editor scopes the
@@ -244,14 +297,14 @@ selections commit separately. Review those changes and preview again.
   checks succeed. Blocked services retain their previous evidence. Incomplete
   identities or interrupted writes prevent publication of new evidence.
 
-Keep a private backup of the imported state and cache together. A failed
+Keep a private backup of the profile state and cache together. A failed
 state write during import may leave an unreferenced cache entry. Retrying
 the same import reuses it. If a sync reports a failed history write, inspect
 the committed services and preview again.
 
 ## Refresh TV Channel Lists
 
-After the one-time import, run **Refresh TV Channel Lists** for the existing
+After creating or importing the profile, run **Refresh TV Channel Lists** for the existing
 playlist, guide and Sky region. Then run **Preview sync**. Refresh never
 applies live selections. A changed lineup advances the state revision and
 invalidates previous approvals. An identical lineup keeps its revision.
@@ -271,8 +324,8 @@ export and repository. The plugin never switches methods automatically.
 | Minimum lineup size | 100 | Reject a regional lineup with fewer channels. |
 | Maximum lineup reduction | 20% | Check both total listings and overlap with numbered guide slots against the saved lineup. |
 
-The first explicit refresh needs a download because the imported regional
-lineup has no shared table data. One MediaWiki query gets Sky Q, region
+A PHP import supplies a regional lineup only. The first refresh needs a
+download unless the shared catalogue is already cached. One MediaWiki query gets Sky Q, region
 mappings, the name templates and SkyEPGChanges. Scrape.do uses the standard
 GB request with rendering and Super mode off. Check `requests`, `http_status`,
 `credits_used` and `credits_remaining` in the action result. A missing receipt
@@ -295,8 +348,8 @@ The parser lives under `src/tvcl/`. `wiki.ts` defines the request and reads
 the revisions, `tables.ts` expands the cells, and `source.ts` combines the
 region and change rules. `refresh.ts` handles validation and storage.
 The sync package supports [channel labels and guide mapping](#review-channel-metadata)
-and [scheduled syncs](#schedule-an-isolated-sync). Profiles still require a
-one-time import. The plugin leaves VOD settings untouched.
+and [scheduled syncs](#schedule-an-isolated-sync). The plugin leaves VOD
+settings untouched.
 
 ## Repeat an offline comparison
 

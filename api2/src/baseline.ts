@@ -11,7 +11,7 @@ function id(value: unknown) {
 // Missing quarantine settings must never look like a request to release
 // existing holds. JSON from the previous editor has no runtime type checks.
 function validBaseline(pack: Baseline | SyncBaseline) {
-  if (!pack.history || !Object.keys(pack.history).length) return false
+  if (!pack.history || typeof pack.history !== 'object' || Array.isArray(pack.history)) return false
   if (pack.version === 2) return Array.isArray(pack.held)
   const { profile, held } = pack
   if (!held || typeof held !== 'object' || Array.isArray(held) ||
@@ -19,6 +19,8 @@ function validBaseline(pack: Baseline | SyncBaseline) {
   if (!profile?.thresholds || !thresholdKeys.every(key => Number.isFinite(profile.thresholds[key])) ||
       typeof profile.disable_other_groups !== 'boolean' || typeof profile.include_managed_groups !== 'boolean' ||
       typeof profile.bundled !== 'boolean' || !Array.isArray(profile.aliases)) return false
+  const offset = profile.thresholds.sort_floor_offset
+  if (offset !== undefined && (!Number.isInteger(offset) || offset < 0 || offset > 100)) return false
   const strings = (list: string[]) => Array.isArray(list) && list.every(item => typeof item === 'string')
   return [profile.include_group_prefixes, profile.exclude_group_regex, profile.preserve_groups,
     profile.preserve_group_name_regex, profile.preserve_channel_title_regex].every(strings) &&
@@ -31,7 +33,12 @@ export function targetOf(payload: Record<keyof Target, unknown>): Target {
 
 export function fromFile(ctx: Context, target: Target) {
   const path = ['sky', target.region, target.playlist_id, target.epg_id].join('-') + '.json'
-  return () => ctx.files.readJson(path)
+  return () => {
+    const pack = ctx.files.readJson(path)
+    // A migration requires evidence. Only native setup starts unobserved.
+    if (pack && !Object.keys(pack.history ?? {}).length) throw new Error('Missing or mismatched GuideLink baseline')
+    return pack
+  }
 }
 
 export function validate(pack: Baseline | SyncBaseline | null, target: Target) {

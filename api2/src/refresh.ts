@@ -3,7 +3,7 @@ import { validate } from './baseline.ts'
 import { digest } from './decisions.ts'
 import { idlePlaylist, readGuide } from './plugin.ts'
 import { numberedGuide, SkySource } from './sky.ts'
-import { canonical, type openTarget, type StorageContext } from './storage.ts'
+import { canonical, lockWriter, type openTarget, type StorageContext } from './storage.ts'
 import { download, requestUrl, type Transport, type Usage } from './tvcl/download.ts'
 import { parse, TvChannelLists, type Catalogue } from './tvcl/source.ts'
 
@@ -53,11 +53,82 @@ function validatedLineup(snapshot: Snapshot, previous: SyncBaseline, guide: Guid
   return source
 }
 
-// Only the explicit refresh action reaches this module. The writer lock
-// covers the user's entire source, regardless of region or playlist.
+function cacheDays(ctx: RefreshContext) {
+  return option(ctx.settings?.source_cache_days, 2, 1, 365)
+}
+
+function cached(ctx: RefreshContext, days: number, now: number): Snapshot | null | string {
+  const snapshot = ctx.store.get<Snapshot>(snapshotKey)
+  if (snapshot !== null && (!snapshot?.catalogue || !Number.isSafeInteger(snapshot.fetched) || snapshot.fetched > now ||
+      snapshot.checksum !== digest(canonical([snapshot.fetched, snapshot.catalogue])))) return 'cache failed verification'
+  if (snapshot && now - snapshot.fetched >= days * day * 1000) return null
+
+  return snapshot
+}
+
+// Only Load Sky regions and an explicit refresh may spend a request.
+// Neither action publishes a new catalogue until it passes its own checks.
+function catalogue(ctx: RefreshContext, days: number, usage: Usage): Snapshot | string {
+  const now = Date.now()
+  const existing = cached(ctx, days, now)
+  if (existing !== null) return existing
+  // A blocked direct request never initiates a paid fallback. An operator
+  // can still explicitly select Scrape.do without resetting its limit.
+  const method = ctx.settings?.transport ?? 'direct'
+  const attemptKey = method === 'direct' ? 'tvcl:sky-q:direct' : 'tvcl:sky-q:attempt'
+  if (ctx.store.get(attemptKey) !== null) return 'download is limited to one attempt per 24 hours'
+  const url = requestUrl(ctx, method)
+  ctx.heartbeat(20, 'Requesting the Sky Q lineup and regional tables')
+  // Reserve before sending. A timeout, killed worker or rejected response
+  // must not trigger another billable request from the next run.
+  save(ctx, attemptKey, now, day)
+  let body: string
+  try {
+    body = download(ctx, url, usage)
+  } catch {
+    return usage.http_status ? 'download failed (HTTP ' + usage.http_status + ')' : 'download failed'
+  }
+  ctx.heartbeat(50, 'Reading Sky Q tables and name changes')
+  try {
+    const catalogue = parse(body)
+    return { fetched: now, catalogue, checksum: digest(canonical([now, catalogue])) }
+  } catch {
+    return 'returned incomplete or unsupported Sky Q data'
+  }
+}
+
+export function loadRegions(ctx: RefreshContext) {
+  lockWriter(ctx)
+  const days = cacheDays(ctx)
+  const usage: Usage = { requests: 0, credits_used: 0 }
+  const snapshot = catalogue(ctx, days, usage)
+  if (typeof snapshot === 'string') return ctx.failure('TV Channel Lists ' + snapshot + '. No automatic retry.', usage)
+  const regions = Object.values(snapshot.catalogue.regions).sort((a, b) => a.num - b.num)
+    .map(({ num, name, country }) => ({ number: num, name, country }))
+  if (!regions.length) return ctx.failure('No Sky regions found', usage)
+  lockWriter(ctx)
+  if (usage.requests) save(ctx, snapshotKey, snapshot, days * day)
+  return ctx.success('Found ' + regions.length + ' Sky regions. Use a number from the result to create a profile.',
+    { ...usage, from_cache: !usage.requests, regions })
+}
+
+// A profile save must never trigger a network request, even on a cache miss.
+export function regionalSource(ctx: RefreshContext, region: number, guide: GuideRow[]) {
+  const snapshot = cached(ctx, cacheDays(ctx), Date.now())
+  if (typeof snapshot === 'string') throw new Error('Sky ' + snapshot)
+  if (!snapshot) throw new Error('Run Load Sky regions before selecting a new region')
+  const source = new TvChannelLists(snapshot.catalogue).channelsForRegion(region, snapshot.fetched)
+  const slots = numberedGuide(guide)
+  const min = option(ctx.settings?.min_channels, 100, 1, 999)
+  if (source.entries.length < min || !slots.size ||
+      source.entries.filter(e => slots.has(e.number)).length < Math.min(min, slots.size))
+    throw new Error('Insufficient regional channels or guide matches')
+  return source
+}
+
 export function refresh(ctx: RefreshContext, target: Target, state: ReturnType<typeof openTarget>) {
   const settings = ctx.settings ?? {}
-  const days = option(settings.source_cache_days, 2, 1, 365)
+  const days = cacheDays(ctx)
   const min = option(settings.min_channels, 100, 1, 999)
   const drop = option(settings.max_drop_percent, 20, 0, 100)
   const previous = state.load()
@@ -66,40 +137,11 @@ export function refresh(ctx: RefreshContext, target: Target, state: ReturnType<t
   const guide = readGuide(ctx, target.epg_id)
   const before = JSON.stringify(guide)
   if (!numberedGuide(guide.guide).size) throw new Error('No numbered Sky channels in this guide')
-  const now = Date.now()
   const usage: Usage = { requests: 0, credits_used: 0 }
   const failure = (reason: string) => ctx.failure('TV Channel Lists ' + reason +
     '. Keeping the last verified lineup. No automatic retry.', { ...usage, region: target.region, stale_fallback: true })
-  let snapshot = ctx.store.get<Snapshot>(snapshotKey)
-  if (snapshot !== null && (!snapshot?.catalogue || !Number.isSafeInteger(snapshot.fetched) || snapshot.fetched > now ||
-      snapshot.checksum !== digest(canonical([snapshot.fetched, snapshot.catalogue])))) return failure('cache failed verification')
-  if (snapshot && now - snapshot.fetched >= days * day * 1000) snapshot = null
-
-  if (!snapshot) {
-    // A blocked direct request never initiates a paid fallback. An operator
-    // can still explicitly select Scrape.do without resetting its limit.
-    const method = settings.transport ?? 'direct'
-    const attemptKey = method === 'direct' ? 'tvcl:sky-q:direct' : 'tvcl:sky-q:attempt'
-    if (ctx.store.get(attemptKey) !== null) return failure('download is limited to one attempt per 24 hours')
-    const url = requestUrl(ctx, method)
-    ctx.heartbeat(20, 'Requesting the Sky Q lineup and regional tables')
-    // Reserve before sending. A timeout, killed worker or rejected response
-    // must not trigger another billable request from the next run.
-    save(ctx, attemptKey, now, day)
-    let body: string
-    try {
-      body = download(ctx, url, usage)
-    } catch {
-      return failure(usage.http_status ? 'download failed (HTTP ' + usage.http_status + ')' : 'download failed')
-    }
-    ctx.heartbeat(50, 'Reading Sky Q tables and name changes')
-    try {
-      const catalogue = parse(body)
-      snapshot = { fetched: now, catalogue, checksum: digest(canonical([now, catalogue])) }
-    } catch {
-      return failure('returned incomplete or unsupported Sky Q data')
-    }
-  }
+  const snapshot = catalogue(ctx, days, usage)
+  if (typeof snapshot === 'string') return failure(snapshot)
 
   ctx.heartbeat(75, 'Validating the regional lineup')
   let source: typeof previous.source

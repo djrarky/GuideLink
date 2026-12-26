@@ -97,8 +97,9 @@ export const thresholdKeys = [
   'min_set_tokens', 'min_ratio_len_ratio', 'min_ratio_score', 'min_partial_len_ratio', 'min_partial_len',
   'min_partial_ratio_score', 'max_short_token_len', 'min_token_similarity',
 ] as const
-export type Thresholds = Record<typeof thresholdKeys[number], number>
+export type Thresholds = Record<typeof thresholdKeys[number], number> & { sort_floor_offset?: number }
 export interface Profile {
+  name?: string
   include_managed_groups: boolean
   disable_other_groups: boolean
   include_group_prefixes: string[]

@@ -3,7 +3,8 @@ import { digest } from './decisions.ts'
 import { fromFile, targetOf } from './baseline.ts'
 import { nextHistory, validHistory } from './history.ts'
 import { openTarget } from './storage.ts'
-import { refresh, type RefreshContext } from './refresh.ts'
+import { profileAction } from './profile.ts'
+import { loadRegions, refresh, type RefreshContext } from './refresh.ts'
 import { planMetadata, type MetadataFeed, type GuardedPatch } from './metadata.ts'
 import { scheduled } from './schedule.ts'
 import { checkGeneration, prepare, readGroups, readGuide } from './plugin.ts'
@@ -90,10 +91,15 @@ function apply(ctx: SyncContext, pending: ServicePlan[], commit: Commit, overvie
 
 type Mode = 'preview' | 'apply' | 'refresh' | 'import_baseline'
 
-export function runAction(action: string, payload: Target & { approval?: string }, ctx: SyncContext) {
+export function runAction(action: string, payload: Target & Record<string, unknown> & { approval?: string }, ctx: SyncContext) {
   if (action === 'scheduled_sync')
     return scheduled(ctx, payload, (target, mode) => execute(ctx, target, mode, true))
 
+  if (ctx.trigger === 'manual') {
+    if (action === 'load_regions' && ctx.dryRun === false) return loadRegions(ctx)
+    if ((action === 'create_profile' || action === 'view_profile' || action === 'edit_profile') &&
+        ctx.dryRun === (action === 'view_profile')) return profileAction(ctx, action, payload)
+  }
   if (ctx.trigger !== 'manual' ||
       (action !== 'preview' && action !== 'sync' && action !== 'refresh' && action !== 'import_baseline') ||
       ctx.dryRun !== (action === 'preview'))
@@ -109,10 +115,12 @@ function execute(ctx: SyncContext, target: Target, mode: Mode, automatic: boolea
   const importing = mode === 'import_baseline'
   const state = openTarget(ctx, target, importing)
   if (mode === 'refresh') return refresh(ctx, target, state)
+  if (automatic && mode === 'apply' && state.needsReview)
+    return ctx.failure('Profile changed. Preview and apply a reviewed sync before scheduled writes.')
   const load = importing ? fromFile(ctx, target) : state.load
   const read = () => {
     const pack = load()
-    if (pack?.version === 3 && !validHistory(pack.history)) throw new Error('Invalid Sky identity history')
+    if (importing && pack?.version === 3 && !validHistory(pack.history)) throw new Error('Invalid Sky identity history')
     return pack
   }
   const plans: ServicePlan[] = []
