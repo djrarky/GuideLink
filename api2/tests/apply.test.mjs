@@ -79,6 +79,7 @@ test('a verified held feed can rejoin but an explicit disable invalidates approv
   assert.equal(f.sync(review.approval).rows, 1)
   assert.deepEqual(f.applied[0].candidates, [1, 2, 3])
   f.pack.held[1] = true
+  f.feeds[0].can_merge = false
   f.feeds[0].held_by_this_plugin = false
   assert.throws(() => f.sync(review.approval), /changed/)
   const manual = f.preview()

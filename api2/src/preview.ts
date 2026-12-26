@@ -1,5 +1,5 @@
 import type { Baseline, Context, Feed, Group, Groups, GuideRow, Preferences, SyncBaseline, Topology } from './contracts.ts'
-import { nativeCheck } from './services.ts'
+import { nativeCheck, placementConflict } from './services.ts'
 import { decide, summarize } from './decisions.ts'
 import { verify } from './identity.ts'
 import { regionalFeeds } from './regional.ts'
@@ -174,6 +174,13 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
       }
       continue
     }
+    const conflict = native && placementConflict(verified, slot, ids[0]!, pack.history[number])
+    if (native && conflict) {
+      flag(conflict)
+      native.report.blocked.push(number)
+      keep(number)
+      continue
+    }
     if (native && !native.check(number, slot.stream, verified, ids)) {
       keep(number)
       continue
@@ -189,7 +196,7 @@ export function preview(pack: Baseline | SyncBaseline, guide: GuideRow[], feeds:
   }))
   const primaries = Object.keys(projected).length
   return {
-    region: pack.region, primaries, failovers: confirmed - primaries, confirmed, skipped,
+    lineup, region: pack.region, primaries, failovers: confirmed - primaries, confirmed, skipped,
     inventory: feeds.length, stored_links: linkCount, held: held.size,
     ...(sync && { sync: summarize(sync.rows, feeds) }),
     ...(native && { native: native.report }),

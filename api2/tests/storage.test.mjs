@@ -172,7 +172,7 @@ test('a refused state write leaves no target and retry reuses the verified cache
   assert.equal(f.install().revision, 1)
 })
 
-test('approved selections keep the managed name as evidence until the labels actually change', () => {
+test('approved seasonal labels advance ownership after the editor confirms the batch', () => {
   const f = editor()
   for (const binding of Object.values(f.pack.history[310].confirmed))
     binding.managed = { title_custom: f.slot.name, name_custom: f.slot.name }
@@ -181,11 +181,15 @@ test('approved selections keep the managed name as evidence until the labels act
   assert.equal(first.names[310], 'Seasonal Movies')
   f.sync(first.approval)
   f.ctx.files.readJson = noFile
-  assert.equal(target(f).history[310].name, 'Example Cinema')
+  assert.equal(target(f).history[310].name, 'Seasonal Movies')
+  for (const feed of f.feeds) {
+    assert.equal(feed.title_custom, 'Seasonal Movies')
+    assert.equal(feed.name_custom, 'Seasonal Movies')
+  }
   const again = f.preview()
   assert.equal(again.names[310], first.names[310])
   assert.deepEqual(again.projected, first.projected)
-  assert.deepEqual(again.sync, first.sync)
+  assert.equal(again.metadata.updates, 0)
   f.feeds[0].title = f.feeds[0].name = 'Unrelated Network'
   assert.throws(() => f.sync(again.approval), /changed|missing services/)
 })

@@ -1,22 +1,26 @@
 // Separate entrypoint for the manually operated editor build. No hooks,
-// schedule, generic channel updates or persistent copies of native plans.
-import type { Context, LivePlan, Selection, Target } from './contracts.ts'
+// schedule or persistent copies of native plans.
+import type { Context, LivePlan, Selection, ServicePlan, Target } from './contracts.ts'
 import { digest } from './decisions.ts'
 import { fromFile, targetOf } from './baseline.ts'
 import { nextHistory, validHistory } from './history.ts'
 import { openTarget } from './storage.ts'
 import { refresh, type RefreshContext } from './refresh.ts'
-import { prepare } from './plugin.ts'
+import { planMetadata, type Patch } from './metadata.ts'
+import { prepare, snapshot } from './plugin.ts'
 
 interface SyncContext extends RefreshContext {
   trigger: string
   channels: Context['channels'] & {
+    updateMany(rows: Patch[]): { updated: number, dry_run: boolean }
     applyLive(selection: Selection, revision: string): LivePlan
   }
 }
-interface ServicePlan {
-  selection: Selection
-  plan: LivePlan
+
+function update(ctx: SyncContext, patches: Patch[]) {
+  const result = ctx.channels.updateMany(patches)
+  if (result.dry_run !== ctx.dryRun || result.updated !== (ctx.dryRun ? 0 : patches.length))
+    throw new Error('Unconfirmed metadata batch')
 }
 
 function count(n: number, noun: string) {
@@ -37,7 +41,7 @@ function checked(selection: Selection, plan: LivePlan) {
   return { selection, plan }
 }
 
-function apply(ctx: SyncContext, pending: ServicePlan[], finish: () => void) {
+function apply(ctx: SyncContext, pending: ServicePlan[], metadata: () => number, finish: () => void) {
   const applied: number[] = []
   let rows = 0
   for (const { selection, plan } of pending) {
@@ -59,14 +63,21 @@ function apply(ctx: SyncContext, pending: ServicePlan[], finish: () => void) {
         '. Inspect that service and preview again.', { applied, stopped: slot })
     }
   }
+  let updated = 0
   try {
-    ctx.heartbeat(99, 'Checking service history')
+    ctx.heartbeat(99, 'Checking metadata and service history')
+    updated = metadata()
+  } catch {
+    return ctx.failure('Channel metadata was not confirmed. Inspect the applied services and preview again.', { applied, rows })
+  }
+  try {
     finish()
   } catch {
     return ctx.failure('Live selections completed but service history was not confirmed. Preview again.', { applied, rows })
   }
-  return ctx.success(count(applied.length, 'service') + ' applied, ' + count(rows, 'channel record') + ' updated',
-    { applied, rows, link_updates: pending.filter(p => p.plan.links_changed).length })
+  return ctx.success(count(applied.length, 'service') + ' applied, ' + count(rows, 'channel record') + ' updated' +
+    (updated ? ', metadata updated on ' + count(updated, 'stream') : ''),
+    { applied, rows, ...(updated && { metadata_updates: updated }), link_updates: pending.filter(p => p.plan.links_changed).length })
 }
 
 export function runAction(action: string, payload: Target & { approval?: string }, ctx: SyncContext) {
@@ -90,7 +101,7 @@ export function runAction(action: string, payload: Target & { approval?: string 
     return pack
   }
   const plans: ServicePlan[] = []
-  const { report, summary, generation, owned, input, pack } = prepare(target, ctx, read, selection => {
+  const { report, summary, generation, owned, input, pack, lineup } = prepare(target, ctx, read, selection => {
     const plan = ctx.channels.planLive!(selection)
     plans.push(checked(selection, plan))
     return plan
@@ -106,11 +117,18 @@ export function runAction(action: string, payload: Target & { approval?: string 
   if (!plans.length || report.native.differences.length || report.cross_links.length)
     return ctx.failure('Check missing services, native ordering and cross-service links before syncing', report)
 
+  const { patches, report: metadata, verify } = planMetadata(pack, lineup, input.feeds, input.groups, input.guide, plans)
+  const history = nextHistory(pack, input.guide, input.feeds, report.names, plans, patches)
+  if (patches.length && history === pack.history)
+    return ctx.failure('Cannot verify metadata ownership with the current guide. Preview again after checking identities.')
+
   // Bind the review to all decisions and revisions, even unchanged services.
   // Native revisions cover channel inputs, holds, links, owner and ranking.
-  const approval = digest([ctx.user!.id, target, state.revision, generation, report.sync.digest, report.native, plans])
+  const approval = digest([ctx.user!.id, target, state.revision, generation, report.sync.digest,
+    report.native, plans, metadata, patches, input.groups, input.guide.map(g => [g.id, g.channel_id, g.icon])])
   const pending = plans.filter(({ plan }) => plan.changed.length || plan.links_changed)
   if (preview) {
+    if (patches.length) update(ctx, patches) // The editor validates foreign keys in dry-run mode.
     const services = pending.map(p => p.selection.channel)
     const holds = pending.reduce((n, p) => n + p.selection.hold.length, 0)
     const releases = pending.reduce((n, p) => n + p.selection.candidates.filter(id => owned.has(id)).length, 0)
@@ -119,13 +137,28 @@ export function runAction(action: string, payload: Target & { approval?: string 
     const deferred = report.sync.quarantine.planned - holds - releases
     const channel_updates = pending.reduce((n, p) => n + p.plan.changed.length, 0)
     return ctx.success(summary + ', ' + count(pending.length, 'service') + ' to apply, ' +
-      count(deferred, 'deferred hold action') + '. Approval ' + approval,
-      { ...report, state_revision: state.revision, approval, services, channel_updates, holds, releases, deferred })
+      count(patches.length, 'metadata update') + ', ' + count(deferred, 'deferred hold action') + '. Approval ' + approval,
+      { ...report, metadata, state_revision: state.revision, approval, services, channel_updates, holds, releases, deferred })
   }
   if (payload.approval !== approval)
     return ctx.failure('The approved plan changed. Preview again before syncing.')
-  const history = report.native.blocked.length ? pack.history :
-    nextHistory(pack, input.guide, input.feeds, report.names, plans.map(p => p.selection))
   state.unchanged()
-  return apply(ctx, pending, state.prepareObservation(history))
+  const finish = state.prepareObservation(history)
+  // updateMany has no revision argument. Recheck after live selections and
+  // verify the sparse batch before publishing any new ownership evidence.
+  function check(written: boolean) {
+    const current = snapshot(ctx, pack)
+    if (current.generation !== generation || JSON.stringify(current.guide) !== JSON.stringify(input.guide) ||
+        JSON.stringify(current.groups) !== JSON.stringify(input.groups))
+      throw new Error('Guide or groups changed')
+    verify(current.feeds, written)
+    state.unchanged()
+  }
+  return apply(ctx, pending, () => {
+    if (!patches.length) return 0
+    check(false)
+    update(ctx, patches)
+    check(true)
+    return patches.length
+  }, finish)
 }

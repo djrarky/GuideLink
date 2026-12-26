@@ -112,6 +112,28 @@ if (hostResult) {
         [channel_updates, holds, releases, deferred].some(n => !Number.isSafeInteger(n) || n < 0) ||
         holds + releases + deferred !== result.sync?.quarantine.planned)
       throw new Error('Inconsistent native preview summary')
+    // Older host captures have no metadata section. Check the Stage 6
+    // accounting separately from the PHP decision and topology report.
+    if (Object.hasOwn(report, 'metadata')) {
+      const { checked, fields, updates, slots, group_order } = report.metadata
+      const count = n => Number.isSafeInteger(n) && n >= 0
+      const columns = ['name_custom', 'title_custom', 'group_id', 'epg_channel_id', 'sort']
+      for (const key of columns) {
+        const { correct, change, preserved, unavailable } = fields[key]
+        if (![correct, change, preserved, unavailable].every(count) ||
+            correct + change + preserved + unavailable !== checked)
+          throw new Error('Inconsistent metadata counts for ' + key)
+      }
+      const changes = columns.slice(0, -1).map(k => fields[k].change)
+      if (checked !== confirmed || !count(updates) || updates < Math.max(...changes) ||
+          updates > Math.min(checked, changes.reduce((a, b) => a + b)) ||
+          new Set(slots).size !== slots.length || slots.some(n => !projected[n]) ||
+          Boolean(slots.length) !== Boolean(updates || fields.sort.change) ||
+          group_order.correct + group_order.review.length !== group_order.total)
+        throw new Error('Inconsistent metadata preview')
+      console.log('Verified metadata totals for ' + checked + ' streams, ' + updates + ' pending updates.')
+      delete report.metadata
+    }
     for (const field of ['state_revision', 'approval', 'services', 'channel_updates', 'holds', 'releases', 'deferred'])
       delete report[field]
     console.log('Verified native state revision ' + state_revision + ', ' + services.length + ' pending services.')

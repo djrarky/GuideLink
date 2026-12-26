@@ -1,6 +1,32 @@
-import type { Context, Feed, Topology } from './contracts.ts'
+import type { Context, Feed, Identity, Topology } from './contracts.ts'
 import type { DecisionRow } from './decisions.ts'
 import type { Service } from './sky.ts'
+
+// This is the host's channel sort, distinct from playback order in the
+// failover table. Every backup has the same decimal suffix.
+export function channelSort(channel: number, primary: boolean) {
+  return channel + (primary ? '.0000' : '.0001')
+}
+
+// applyLive writes the number, XMLTV identifier and sort together. If one
+// member has a manual placement, preserve the whole playable chain.
+export function placementConflict(feeds: Feed[], slot: Service, primary: number, prior?: Identity) {
+  for (const feed of feeds) {
+    const assigned = feed.stream_id_custom != null
+    if (assigned && (feed.stream_id_custom !== slot.stream || feed.channel !== slot.number))
+      return 'custom_identifier'
+    if (!assigned && prior?.confirmed[feed.id] && !feed.held_by_this_plugin) return 'custom_identifier'
+    if (feed.sort == null) {
+      if (assigned) return 'custom_order'
+      continue
+    }
+    // A promotion or demotion may replace the previous standard position.
+    const sort = Number(feed.sort)
+    if (sort !== Number(channelSort(slot.number, feed.id === primary)) &&
+        (!feed.channel || sort !== Number(channelSort(feed.channel, feed.enabled)))) return 'custom_order'
+  }
+  return null
+}
 
 // Only the editor can alter the membership of a service. A quarantine
 // must belong to an existing, identified slot with a surviving candidate.

@@ -20,6 +20,7 @@ export interface Feed {
   channel: number | null
   stream_id: string | null
   group_id: number | null
+  epg_channel_id: number | null
   group: string | null
   group_internal: string | null
   logo_type: string | null
@@ -63,7 +64,7 @@ export interface Identity {
   confirmed: Record<number, {
     fingerprint: string | null
     provider_labels: string | null
-    managed?: Partial<Pick<Feed, 'title_custom' | 'name_custom' | 'channel' | 'group_id' | 'stream_id_custom' | 'sort' | 'logo_type'>>
+    managed?: Partial<Pick<Feed, 'title_custom' | 'name_custom' | 'channel' | 'group_id' | 'epg_channel_id' | 'stream_id_custom' | 'sort' | 'logo_type'>>
   }>
 }
 
@@ -80,7 +81,17 @@ interface Snapshot extends Target {
   history: Record<number, Identity>
 }
 
-export interface Group { id: number, playlist_id: number, name: string, is_vod: boolean }
+export interface Group {
+  id: number
+  playlist_id: number
+  name: string
+  is_vod: boolean
+  enabled: boolean
+  custom: boolean
+  is_merged: boolean
+  parent_id: number | null
+  sort_order: number | string | null
+}
 export const thresholdKeys = [
   'fuzzy_threshold', 'min_auto_score', 'min_auto_margin', 'sort_floor', 'min_alias_words', 'min_alias_chars',
   'min_set_tokens', 'min_ratio_len_ratio', 'min_ratio_score', 'min_partial_len_ratio', 'min_partial_len',
@@ -131,6 +142,11 @@ export interface LivePlan {
   applied: boolean
   changed: number[]
   revision: string
+}
+
+export interface ServicePlan {
+  selection: Selection
+  plan: LivePlan
 }
 
 // Neither preview entrypoint can call the write API.

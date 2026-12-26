@@ -1,7 +1,7 @@
 {
   "id": "guidelink-preview",
   "name": "GuideLink Preview",
-  "version": "0.2.0-alpha.7",
+  "version": "0.2.0-alpha.8",
   "api_version": "2.1.0",
   "description": "Preview Sky UK matches, quarantine, recovery and ordered backups without changing the playlist.",
   "entrypoint": "plugin.js",

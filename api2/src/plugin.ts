@@ -47,7 +47,7 @@ export function readGuide(ctx: Context, epg_id: number) {
   return { guide, generation }
 }
 
-function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline) {
+export function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline) {
   const playlist = idlePlaylist(ctx, playlist_id)
   const { guide, generation } = readGuide(ctx, epg_id)
   const groups = version === 3 ? readPages<Group>(after_id => {
@@ -88,7 +88,7 @@ export function prepare(target: Target, ctx: Context, read: () => Baseline | Syn
   ctx.heartbeat(10, 'Reading imported guide and live channels')
   const input = snapshot(ctx, pack)
   ctx.heartbeat(35, pack.version === 3 ? 'Matching all live streams' : 'Checking existing assignments')
-  const report = preview(pack, input.guide, input.feeds, input.playlist.auto_merge,
+  const { lineup, ...report } = preview(pack, input.guide, input.feeds, input.playlist.auto_merge,
     input.groups, native ? planner : undefined)
   ctx.heartbeat(80, 'Checking for concurrent changes')
   if (JSON.stringify(input) !== JSON.stringify(snapshot(ctx, pack)) ||
@@ -103,7 +103,7 @@ export function prepare(target: Target, ctx: Context, read: () => Baseline | Syn
     report.cross_links.length + (report.cross_links.length === 1 ? ' link' : ' links') + ' to inspect, ' +
     Object.values(report.review).reduce((sum, count) => sum + count, 0) + ' for review' + nativeSummary
   const owned = new Set(input.feeds.filter(f => f.held_by_this_plugin).map(f => f.id))
-  return { summary, report, generation: input.generation, owned, pack, input }
+  return { summary, report, lineup, generation: input.generation, owned, pack, input }
 }
 
 export function runAction(action: string, payload: Target, ctx: Context) {

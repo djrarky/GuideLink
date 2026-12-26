@@ -7,22 +7,27 @@ import { matcher } from './matcher.ts'
 import { streamId, title } from './names.ts'
 import { SkySource, type Service } from './sky.ts'
 
-const groupKey = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+export const groupKey = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
 const patterns = (values: string[]) => values.filter(Boolean).map(pattern => new RegExp(pattern, 'iu'))
 const nonLinearGroups = patterns(filters.non_linear_group_regex)
 const nonLinearTitles = patterns(filters.non_linear_title_regex)
 
+export function preservedGroup(profile: Profile) {
+  const regex = patterns(profile.preserve_group_name_regex)
+  return (name: string) => profile.preserve_groups.includes(name) || regex.some(r => r.test(name))
+}
+
 function scope(profile: Profile, lineup: Map<number, Service>, groups: Group[]) {
   const names = new Map(groups.map(g => [g.id, g.name]))
   const managed = new Set([...lineup.values()].map(s => groupKey(s.category)).filter(Boolean))
-  const preserveGroup = patterns(profile.preserve_group_name_regex)
+  const preserveGroup = preservedGroup(profile)
   const preserveTitle = patterns(profile.preserve_channel_title_regex)
   const excluded = patterns(profile.exclude_group_regex)
   const prefixes = profile.include_group_prefixes.filter(Boolean)
   return (feed: Feed) => {
     const group = names.get(feed.group_id ?? 0) || (feed.group_internal ?? feed.group ?? '')
     const label = title(feed)
-    if (profile.preserve_groups.includes(group) || preserveGroup.some(r => r.test(group))) return 'group_preserved'
+    if (preserveGroup(group)) return 'group_preserved'
     if (preserveTitle.some(r => r.test(label))) return 'title_preserved'
     if (prefixes.length && !prefixes.some(p => group.startsWith(p)) &&
         !(profile.include_managed_groups && managed.has(groupKey(group)))) return 'group_prefix'

@@ -13,6 +13,7 @@ export function fixture() {
   const feeds = [1, 2, 3].map(id => ({
     id, name, title: name, title_custom: name, name_custom: name,
     playlist_id: payload.playlist_id, is_vod: false, channel: 310, stream_id_custom: '310.uk', fingerprint: String(id).repeat(64),
+    sort: id === 2 ? '310.0000' : '310.0001', epg_channel_id: g.id,
     enabled: id === 2, can_merge: true, failover_ids: id === 2 ? [3, 1] : [],
     catchup: '1', health: { live: true, video: { width: 1280, height: 720 } },
   }))
@@ -47,7 +48,7 @@ export function fixture() {
       assert.deepEqual(p.with, ctx.expectedExtras ?? ['health', 'failovers'])
       return structuredClone(page(feeds, p.after_id))
     } },
-    epgs: { channels: (id, p) => ({ id, processing: false, channels: page(guide, p.after_id) }) },
+    epgs: { channels: (id, p) => ({ id, processing: false, channels: structuredClone(page(guide, p.after_id)) }) },
     success: (_, data) => data,
     failure: message => { throw new Error(message) },
   }
@@ -91,5 +92,5 @@ export function syncFixture() {
 
 export function incoming(feed, label) {
   Object.assign(feed, { title: label, name: label, channel: null, stream_id_custom: null,
-    name_custom: null, title_custom: null, enabled: false, failover_ids: [] })
+    name_custom: null, title_custom: null, sort: null, epg_channel_id: null, enabled: false, failover_ids: [] })
 }

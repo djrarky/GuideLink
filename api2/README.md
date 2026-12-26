@@ -1,7 +1,7 @@
 # GuideLink for m3u-editor 1.x
 
 This branch provides read-only Sky UK previews for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972)
-and a separate [Stage 5 manual sync and source refresh](#run-an-isolated-sync) for an editor with the native live selection API.
+and a separate [Stage 6 manual sync and source refresh](#run-an-isolated-sync) for an editor with the native live selection API.
 Use it on an isolated editor with the same playlist, guide and feed IDs as the
 PHP installation. The production PHP plugin stays at the repository root.
 
@@ -129,7 +129,9 @@ Keep production on the PHP plugin.
    Run **Preview sync** with the same IDs. Compare the saved chains, hold
    owners and state revision before and after this read.
 4. Review the proposed numbers in `services`, `channel_updates`, `holds`,
-   `releases`, the ordered `changes` and the native planner report.
+   `releases`, the ordered `changes`, [metadata](#review-channel-metadata)
+   and the native planner report. A metadata-only batch can have zero
+   native services to apply.
    `deferred` counts hold actions outside complete, writable services.
    An incomplete service keeps its saved chain. A service without a viable
    primary or a standalone hold waits for review. An ordering disagreement
@@ -150,6 +152,41 @@ Check the reported service and any earlier committed services, then generate
 a fresh preview. Restore the isolated copy to undo a rehearsal. The plugin
 never retries writes automatically.
 
+### Review channel metadata
+
+The sync package checks only candidates in complete, approved services.
+`metadata.checked` counts streams, including backups. The report gives
+correct, proposed, preserved and unavailable counts for each field.
+`slots` lists affected channel numbers and `preserved_slots` identifies
+manual or unowned differences. `updates` counts sparse channel patches.
+The report omits provider labels, per-stream patches and credentials.
+
+| Field | How GuideLink checks it |
+| --- | --- |
+| Name and title | Use the full TV Channel Lists name after regional and UHD alignment. Guide-only matches cannot supply a source label or category. |
+| Group | Resolve one enabled, unmerged, top-level custom group for the category. Preserve protected groups. A new feed may leave its unchanged original provider group. |
+| Channel order | The native live selection sets the primary to the whole channel number and every backup to the same number plus 0.0001. Playback order lives in the failover chain. A custom sort or conflicting XMLTV override protects the entire service. |
+| EPG | Resolve the exact XMLTV string in the selected imported guide to one numeric row ID. Duplicate or absent IDs cannot produce a write. |
+
+Group positions follow first appearance in the source. Check
+`metadata.group_order.review` for missing, ambiguous, inactive, protected or
+out-of-order groups. API 2.1 exposes group reads and channel moves. Group
+creation, activation and reordering remain editor tasks.
+
+On a first match GuideLink may fill blank fields. For an existing binding it
+only changes a field it previously wrote, when its value, provider fingerprint,
+Sky service ID and XMLTV identity still agree. An existing manual override or
+clear survives. A matching value alone grants no ownership.
+
+Preview validates proposed patches through the editor's dry-run
+`channels.updateMany`. Applying first commits the reviewed live selections.
+GuideLink then rechecks the guide, groups, channel placement, eligibility and
+original values, submits one sparse transaction and reads the results back
+before saving ownership. The batch API has no revision parameter. Keep other
+writers stopped on the isolated copy because an edit between the final read
+and write could still be overwritten. If a check fails, inspect the already
+committed changes and preview again.
+
 ### What persists after import
 
 * `storage.ts` keeps settings, selected aliases and confirmed Sky identities
@@ -163,10 +200,9 @@ never retries writes automatically.
 * The editor supplies live feeds and current hold ownership on every run.
   A historical quarantine list in an export never authorizes recovery.
 * `history.ts` prepares observations for reviewed selections. The plugin
-  saves changed evidence only after all selected services succeed. A blocked
-  service, incomplete service IDs or interrupted writes leave the previous
-  evidence in place. Until channel labels are written, the matcher keeps
-  checking the last managed name through a seasonal change.
+  saves changed evidence only after all selected services and metadata
+  checks succeed. Blocked services retain their previous evidence. Incomplete
+  identities or interrupted writes prevent publication of new evidence.
 
 Keep a private backup of the imported state and cache together. A failed
 state write during import may leave an unreferenced cache entry. Retrying
