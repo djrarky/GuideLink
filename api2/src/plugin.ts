@@ -23,7 +23,7 @@ function readPages<T extends { id: number }>(read: (cursor: number) => T[]) {
   }
 }
 
-function idlePlaylist(ctx: Context, id: number) {
+export function idlePlaylist(ctx: Context, id: number) {
   const playlist = ctx.playlists.get(id)
   if (!playlist || playlist.id !== id || !playlist.auto_merge) throw new Error('Playlist unavailable')
   if (playlist.syncing !== false || playlist.scrubbing !== false || playlist.status === 'processing')
@@ -33,8 +33,7 @@ function idlePlaylist(ctx: Context, id: number) {
 
 // Guide pages carry their generation. API 2.1 returns live rows separately
 // from playlist status, so check the playlist on both sides of the read.
-function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline) {
-  const playlist = idlePlaylist(ctx, playlist_id)
+export function readGuide(ctx: Context, epg_id: number) {
   let generation: string | undefined
   const guide = readPages<GuideRow>(after_id => {
     const { channels, ...meta } = ctx.epgs.channels(epg_id, { after_id, limit: 500 })
@@ -45,6 +44,12 @@ function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | Syn
     generation = stamp
     return channels
   })
+  return { guide, generation }
+}
+
+function snapshot(ctx: Context, { playlist_id, epg_id, version }: Baseline | SyncBaseline) {
+  const playlist = idlePlaylist(ctx, playlist_id)
+  const { guide, generation } = readGuide(ctx, epg_id)
   const groups = version === 3 ? readPages<Group>(after_id => {
     const page = ctx.groups.list({ playlist_id, is_vod: false, after_id, limit: 500 })
     if (page.some(g => g.playlist_id !== playlist_id || g.is_vod !== false || typeof g.name !== 'string'))

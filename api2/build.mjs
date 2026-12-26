@@ -24,7 +24,14 @@ for (const variant of ['stock', 'native', 'sync']) {
     manifest.id = 'guidelink'
     manifest.name = 'GuideLink'
     manifest.description = 'Manually preview and apply verified Sky UK live selections on an isolated editor.'
-    manifest.permissions.push('db_write', 'plugin_state')
+    manifest.permissions.push('db_write', 'plugin_state', 'network_egress')
+    manifest.settings = [
+      { id: 'transport', type: 'select', label: 'TV Channel Lists download method', default: 'direct',
+        options: { direct: 'Direct HTTPS', scrape_do: 'Scrape.do (standard request)' } },
+      { id: 'source_cache_days', type: 'number', label: 'Reuse TV Channel Lists for (days)', default: 2 },
+      { id: 'min_channels', type: 'number', label: 'Minimum lineup size', default: 100 },
+      { id: 'max_drop_percent', type: 'number', label: 'Maximum lineup reduction (%)', default: 20 },
+    ]
     manifest.actions.push({
       id: 'sync', label: 'Apply reviewed sync', dry_run: false,
       fields: [...manifest.actions[0].fields,
@@ -32,6 +39,10 @@ for (const variant of ['stock', 'native', 'sync']) {
     })
     manifest.actions.push({
       id: 'import_baseline', label: 'Import PHP baseline once', dry_run: false,
+      fields: manifest.actions[0].fields,
+    })
+    manifest.actions.push({
+      id: 'refresh', label: 'Refresh TV Channel Lists', dry_run: false,
       fields: manifest.actions[0].fields,
     })
   }

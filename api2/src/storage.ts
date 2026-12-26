@@ -9,8 +9,9 @@ export interface StorageContext extends Context {
     replace(revision: number, value: Document): { revision: number, dry_run: boolean }
   }
   store: {
-    get(key: string): SyncBaseline['source'] | null
-    set(key: string, value: SyncBaseline['source']): { saved: number, dry_run: boolean }
+    get<T>(key: string): T | null
+    set(key: string, value: unknown, options?: { ttl: number }): { saved: number, dry_run: boolean }
+    delete(key: string): unknown
   }
 }
 
@@ -31,7 +32,7 @@ function key(t: Target) {
 }
 
 // PostgreSQL can change JSON object key order. Array order is significant.
-function canonical(value: unknown) {
+export function canonical(value: unknown) {
   return JSON.stringify(value, (_, v) => !v || typeof v !== 'object' || Array.isArray(v)
     ? v : Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])))
 }
@@ -77,7 +78,7 @@ export function openTarget(ctx: StorageContext, target: Target, importing: boole
   function load(): SyncBaseline {
     unchanged()
     if (!saved) throw new Error('Missing native target')
-    const source = ctx.store.get('lineup:' + saved.sourceDigest)
+    const source = ctx.store.get<SyncBaseline['source']>('lineup:' + saved.sourceDigest)
     if (!source || digest(canonical(source)) !== saved.sourceDigest)
       throw new Error('Missing or mismatched native source cache')
     // No historical list of holds. The native inventory provides all grants.
@@ -97,10 +98,10 @@ export function openTarget(ctx: StorageContext, target: Target, importing: boole
     }
   }
 
-  function install({ profile, history, source }: SyncBaseline) {
-    if (!importing || ctx.dryRun) throw new Error('Expected a one-time import')
+  function publish({ profile, history, source }: SyncBaseline) {
     unchanged()
     const sourceDigest = digest(canonical(source))
+    if (saved?.sourceDigest === sourceDigest) return revision
     const cache = 'lineup:' + sourceDigest
     sized(source, 256 * 1024)
     const save = prepareSave({ ...target, profile, history, sourceDigest })
@@ -111,12 +112,28 @@ export function openTarget(ctx: StorageContext, target: Target, importing: boole
       if (result.dry_run !== false || result.saved !== 1) throw new Error('Source cache write failed')
     }
     if (digest(canonical(ctx.store.get(cache))) !== sourceDigest) throw new Error('Source cache verification failed')
-    return save()
+    const next = save()
+    // Only reclaim a superseded entry after the new reference is durable.
+    // Other playlists can still be using the old lineup.
+    if (saved && !Object.values(targets).some(t => t !== saved && t.sourceDigest === saved.sourceDigest)) {
+      try { ctx.store.delete('lineup:' + saved.sourceDigest) } catch { /* The new lineup is already committed. */ }
+    }
+    return next
+  }
+
+  function install(pack: SyncBaseline) {
+    if (!importing || ctx.dryRun) throw new Error('Expected a one-time import')
+    return publish(pack)
+  }
+
+  function replaceSource(source: SyncBaseline['source']) {
+    if (importing || !saved || ctx.dryRun) throw new Error('Expected an existing target')
+    return publish({ ...load(), source })
   }
 
   function prepareObservation(history: SyncBaseline['history']) {
     if (!saved) throw new Error('Missing native target')
     return canonical(history) === canonical(saved.history) ? unchanged : prepareSave({ ...saved, history })
   }
-  return { load, install, prepareObservation, revision, unchanged }
+  return { load, install, replaceSource, prepareObservation, revision, unchanged }
 }

@@ -4,10 +4,11 @@ import type { Context, LivePlan, Selection, Target } from './contracts.ts'
 import { digest } from './decisions.ts'
 import { fromFile, targetOf } from './baseline.ts'
 import { nextHistory, validHistory } from './history.ts'
-import { openTarget, type StorageContext } from './storage.ts'
+import { openTarget } from './storage.ts'
+import { refresh, type RefreshContext } from './refresh.ts'
 import { prepare } from './plugin.ts'
 
-interface SyncContext extends StorageContext {
+interface SyncContext extends RefreshContext {
   trigger: string
   channels: Context['channels'] & {
     applyLive(selection: Selection, revision: string): LivePlan
@@ -71,8 +72,9 @@ function apply(ctx: SyncContext, pending: ServicePlan[], finish: () => void) {
 export function runAction(action: string, payload: Target & { approval?: string }, ctx: SyncContext) {
   const preview = action === 'preview' && ctx.dryRun === true
   const sync = action === 'sync' && ctx.dryRun === false
+  const refreshing = action === 'refresh' && ctx.dryRun === false
   const importing = action === 'import_baseline' && ctx.dryRun === false
-  if (ctx.trigger !== 'manual' || (!preview && !sync && !importing)) return ctx.failure('Use a manual import, preview or sync action')
+  if (ctx.trigger !== 'manual' || (!preview && !sync && !importing && !refreshing)) return ctx.failure('Use a manual import, refresh, preview or sync action')
   if (!ctx.channels?.planLive || (sync && !ctx.channels.applyLive))
     return ctx.failure('The editor needs the native live selection API')
   if (sync && (typeof payload.approval !== 'string' || !/^[0-9a-f]{64}$/.test(payload.approval)))
@@ -80,6 +82,7 @@ export function runAction(action: string, payload: Target & { approval?: string 
 
   const target = targetOf(payload)
   const state = openTarget(ctx, target, importing)
+  if (refreshing) return refresh(ctx, target, state)
   const load = importing ? fromFile(ctx, target) : state.load
   const read = () => {
     const pack = load()

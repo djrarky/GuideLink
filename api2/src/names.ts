@@ -27,7 +27,7 @@ const labels = whole([...rules.channel_labels])
 const substitutions = rules.canonical_subs.map(({ pattern, replace }) =>
   [new RegExp(pattern, 'giu'), replace.replace(/\\(\d)/g, '$$$1')] as const)
 
-function separators(value: string) {
+export function separators(value: string) {
   return tidy(value.replace(/[/|-]|\s*&\s*|(?<=\p{L})\+(?=\p{L})/gu, ' ').replace(separator, ' '))
 }
 

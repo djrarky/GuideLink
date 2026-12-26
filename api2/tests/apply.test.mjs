@@ -14,10 +14,13 @@ test('only the separate, manual sync package can write, after review', () => {
     assert.equal(m.permissions.includes('db_write'), writer)
     assert.equal(m.hooks, undefined)
     assert.equal(m.actions[0].dry_run, true)
-    assert.equal(m.actions.length, writer ? 3 : 1)
+    assert.equal(m.actions.length, writer ? 4 : 1)
     assert.equal(m.permissions.includes('plugin_state'), writer)
-    if (writer) assert.equal(m.actions[2].id, 'import_baseline')
+    assert.equal(m.permissions.includes('network_egress'), writer)
     if (writer) {
+      assert.equal(m.actions[2].id, 'import_baseline')
+      assert.equal(m.actions[3].id, 'refresh')
+      assert.equal(m.actions[3].dry_run, false)
       assert.equal(m.actions[1].dry_run, false)
       assert.equal(m.actions[1].fields.at(-1).id, 'approval')
     }

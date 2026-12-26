@@ -1,7 +1,7 @@
 # GuideLink for m3u-editor 1.x
 
 This branch provides read-only Sky UK previews for [plugin API 2.1](https://github.com/m3ue/m3u-editor/pull/1972)
-and a separate [Stage 4 manual sync with native storage](#run-an-isolated-sync) for an editor with the native live selection API.
+and a separate [Stage 5 manual sync and source refresh](#run-an-isolated-sync) for an editor with the native live selection API.
 Use it on an isolated editor with the same playlist, guide and feed IDs as the
 PHP installation. The production PHP plugin stays at the repository root.
 
@@ -111,8 +111,10 @@ or weighted and multi-playlist policies.
 Use `dist/sync/guidelink/` only in a disposable editor with the live policy
 and hold safeguards from [PR #1964](https://github.com/m3ue/m3u-editor/pull/1964).
 This is a development build with the installation ID `guidelink`. It adds
-`db_write` and `plugin_state` to the native preview permissions. It has no
-scheduled runs, hooks or network access. Keep production on the PHP plugin.
+`db_write`, `plugin_state` and `network_egress` to the native preview
+permissions. Review the permission change when upgrading. Only **Refresh TV
+Channel Lists** uses the network. The package has no scheduled runs or hooks.
+Keep production on the PHP plugin.
 
 1. Take a copy with matching channel, owner, playlist and installation IDs.
    Stop imports and other writers on the copy. Register and trust the sync
@@ -157,7 +159,7 @@ never retries writes automatically.
 * The parsed TV Channel Lists lineup lives separately in `ctx.store` under
   its content digest. Identical lineups share one entry, up to 256 KiB each.
   An absent or changed entry stops the run. Only the explicit import action
-  reads the file. Preview and sync use native storage even after a restart.
+  reads the PHP file. Preview and sync use native storage even after a restart.
 * The editor supplies live feeds and current hold ownership on every run.
   A historical quarantine list in an export never authorizes recovery.
 * `history.ts` prepares observations for reviewed selections. The plugin
@@ -171,9 +173,53 @@ state write during import may leave an unreferenced cache entry. Retrying
 the same import reuses it. If a sync reports a failed history write, inspect
 the committed services and preview again.
 
-The cached lineup stays fixed. Automatic source refresh, native profile
-editing, channel labels, guide mapping and scheduling are still pending.
-The plugin leaves VOD settings untouched.
+## Refresh TV Channel Lists
+
+After the one-time import, run **Refresh TV Channel Lists** for the existing
+playlist, guide and Sky region. Then run **Preview sync**. Refresh never
+applies live selections. A changed lineup advances the state revision and
+invalidates previous approvals. An identical lineup keeps its revision.
+Previews and reviewed syncs always use the last verified regional lineup,
+even if the download cache has expired.
+
+The default method is direct HTTPS. If the provider blocks the editor, the
+run reports the failure. To use Scrape.do, place the token alone in the
+editor's private local storage at `plugin-data/guidelink/scrape-do.token`,
+readable by the editor worker. Select **Scrape.do (standard request)** in
+the plugin settings. Keep the token out of the manifest, action payload,
+export and repository. The plugin never switches methods automatically.
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| Reuse TV Channel Lists | 2 days | Share one parsed Sky Q download across the user's playlists and regions for 1–365 days. |
+| Minimum lineup size | 100 | Reject a regional lineup with fewer channels. |
+| Maximum lineup reduction | 20% | Check both total listings and overlap with numbered guide slots against the saved lineup. |
+
+The first explicit refresh needs a download because the imported regional
+lineup has no shared table data. One MediaWiki query gets Sky Q, region
+mappings, the name templates and SkyEPGChanges. Scrape.do uses the standard
+GB request with rendering and Super mode off. Check `requests`, `http_status`,
+`credits_used` and `credits_remaining` in the action result. A missing receipt
+leaves the cost unknown. A cache hit reports zero requests and zero credits.
+
+* A writer lock serializes refreshes with imports and reviewed syncs. Before
+  issuing a request, the plugin saves and verifies a 24-hour reservation per
+  download method, installation and user. A timeout, failed parse, cancelled
+  worker or another playlist cannot immediately retry the same method.
+* The shared cache contains only parsed Sky Q fields. It has a checksum and
+  an expiry. The verified regional lineup has no expiry. Missing source
+  pages, broken tables, lost regional fields, a changing guide or excessive
+  losses leave the previous lineup available. Check the failed run before
+  trying another refresh.
+* A refresh checks a new regional entry before changing its reference.
+  It removes the previous entry after publication if no target still needs
+  it. The cache never grants ownership of a feed or a quarantine hold.
+
+The parser lives under `src/tvcl/`. `wiki.ts` defines the request and reads
+the revisions, `tables.ts` expands the cells, and `source.ts` combines the
+region and change rules. `refresh.ts` handles validation and storage.
+Native profile editing, channel label writes, guide mapping and scheduling
+remain pending. The plugin leaves VOD settings untouched.
 
 ## Repeat an offline comparison
 
